@@ -4,7 +4,11 @@
   "main": "script.js",
   "scripts": {
     "start": "node server.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node test/run-all.js",
+    "test:python": "python3 test/ml_pipeline.py",
+    "test:space": "python3 space/test_backend.py && python3 space/test_task_routing.py && python3 space/test_embeddings.py && python3 space/test_embeddinggemma.py && python3 space/test_prompt_format.py && python3 space/test_worker_errors.py && python3 space/test_train_terminal.py",
+    "test:external": "node test/run-all.js --external-only",
+    "test:all": "node test/run-all.js --with-external && npm run test:python && npm run test:space"
   },
   "keywords": [],
   "author": "",

@@ -129,11 +129,41 @@ let notebookRegistry = {
     function loadAllNotebooks() {
       const saved = localStorage.getItem('claro-notebooks-registry');
       if (saved) {
-        notebookRegistry = JSON.parse(saved);
-        // migrate training cells: ensure defaults
+        // Corrupt-storage guard: a malformed registry (bad JSON, wrong shape)
+        // must never crash app boot. The original value is preserved — under
+        // the recovery key when it parses but has the wrong shape, or in
+        // place when it does not even parse — never silently discarded.
+        let parsed = null;
+        try { parsed = JSON.parse(saved); } catch (parseErr) {
+          console.error('[Notebooks] saved registry is not valid JSON — starting with a clean workspace. ' +
+            'The corrupt value was left under "claro-notebooks-registry" for manual recovery.',
+            parseErr);
+        }
+        if (parsed && typeof parsed === 'object' && parsed.notebooks && typeof parsed.notebooks === 'object') {
+          notebookRegistry = parsed;
+        } else if (parsed !== null) {
+          try { localStorage.setItem('claro-notebooks-registry.corrupt-backup', saved); } catch (_) {}
+          console.error('[Notebooks] saved registry has an unexpected shape ' +
+            `(notebooks: ${parsed && typeof parsed.notebooks}) — starting with a clean workspace. ` +
+            'The original value was kept under "claro-notebooks-registry.corrupt-backup".');
+        }
+        // Sanitize + migrate: drop entries that cannot be rendered or run
+        // (null notebook, null/typeless cells) before any downstream loop
+        // (rendering, execution, ML state) walks them.
         for (const id of Object.keys(notebookRegistry.notebooks || {})) {
           const nb = notebookRegistry.notebooks[id];
-          for (const cell of (nb.cells || [])) {
+          if (!nb || typeof nb !== 'object') {
+            delete notebookRegistry.notebooks[id];
+            console.warn(`[Notebooks] dropped malformed notebook entry "${id}" during load.`);
+            continue;
+          }
+          const cells = Array.isArray(nb.cells) ? nb.cells : [];
+          const clean = cells.filter((c) => c && typeof c === 'object' && typeof c.type === 'string');
+          if (clean.length !== cells.length) {
+            console.warn(`[Notebooks] dropped ${cells.length - clean.length} malformed cell(s) from notebook "${id}" during load.`);
+          }
+          nb.cells = clean;
+          for (const cell of nb.cells) {
             if (cell.type === 'training' && !cell.training) {
               try { cell.training = JSON.parse(cell.content || '{}'); } catch(_) { cell.training = {}; }
               cell.training.model_id = cell.training.model_id || 'distilbert-base-uncased';

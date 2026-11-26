@@ -163,6 +163,13 @@ const MAX_NEW_TOKENS_LIMIT = 2048;
 // Request deduplication cache (in-flight requests)
 const _inflightRequests = new Map();
 
+// Test hook: clears the dedup cache so suites can isolate requests from one
+// another (the cache intentionally outlives a single run() by ~1s). No
+// production caller; exported for test determinism only.
+function __clearInflightRequestsForTests() {
+  _inflightRequests.clear();
+}
+
 // Validate the structured request.  Returns a normalized object or throws.
 function normalizeStructuredRequest(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -826,5 +833,6 @@ module.exports = {
   resolveBackend,
   normalizeStructuredRequest,
   defaultSpaceUrl,
+  __clearInflightRequestsForTests,
   MAX_NEW_TOKENS_LIMIT,
 };

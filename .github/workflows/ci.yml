@@ -1,0 +1,58 @@
+# Claro.AI CI — standard automated test suite.
+#
+# Runs on every push and pull request. Requires NO secrets and triggers NO
+# paid GPU workloads: the standard Node suite is fully mocked/offline, and
+# the Python jobs run the local ML pipeline (CPU-only scikit-learn) and the
+# self-contained Space suites (fake torch/transformers modules).
+# External integration suites (real Hugging Face network, real training)
+# are opt-in via `npm run test:external` / `npm run test:all` and are
+# intentionally NOT part of CI.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  node-tests:
+    name: Node test suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run standard test suite
+        run: npm test
+
+  python-tests:
+    name: Python test suites
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install CPU-only ML dependencies
+        # scikit-learn/pandas power the classical ML pipeline tests; the
+        # Space suites stub torch/transformers themselves and need nothing
+        # beyond the standard library.
+        run: python -m pip install --quiet scikit-learn pandas
+
+      - name: Run ML pipeline tests
+        run: npm run test:python
+
+      - name: Run Space backend tests
+        run: npm run test:space

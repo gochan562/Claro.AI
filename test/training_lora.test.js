@@ -4,8 +4,31 @@ const fs = require('fs');
 const path = require('path');
 const tb = require('../training_backend');
 
-// Use the t5 venv python which has peft, torch, transformers, datasets
-process.env.PYTHON_BIN = process.env.PYTHON_BIN || '/var/folders/f0/ycgc1tnn7ydbn5cg4sk_kq2c0000gn/T/opencode/t5_venv/bin/python';
+// REAL end-to-end training execution: spawns training_runner.py under a
+// Python interpreter that must provide torch, transformers, peft, and
+// datasets, and downloads tiny models/datasets from the Hugging Face Hub.
+// This is a heavy EXTERNAL integration test — it self-skips with an explicit
+// reason when no capable interpreter is configured (set PYTHON_BIN to a venv
+// with the ML stack to run it). The mocked training suites
+// (training_backend / maxsteps / zerogpu_training) run everywhere.
+process.env.PYTHON_BIN = process.env.PYTHON_BIN || 'python3';
+
+// Capability probe: can PYTHON_BIN actually run a real Trainer job?
+function interpreterCanTrain(bin) {
+  const { spawnSync } = require('child_process');
+  const probe = spawnSync(bin, ['-c',
+    'import torch, transformers, peft, datasets; print("ok")'], { encoding: 'utf8', timeout: 60000 });
+  return probe.status === 0 && /ok/.test(probe.stdout || '');
+}
+
+if (!interpreterCanTrain(process.env.PYTHON_BIN)) {
+  console.log('⊘ SKIPPED: PYTHON_BIN=' + process.env.PYTHON_BIN +
+    ' lacks torch/transformers/peft/datasets. This suite performs REAL ' +
+    'fine-tuning (downloads models, needs GPU-capable CPU training) — set ' +
+    'PYTHON_BIN to a prepared venv to run it. Mocked training coverage lives ' +
+    'in training_backend.test.js / maxsteps.test.js / zerogpu_training.test.js.');
+  process.exit(0);
+}
 
 async function run() {
   tb.clearAllJobs();

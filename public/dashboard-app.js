@@ -465,6 +465,7 @@ let notebookRegistry = {
       toolbar.innerHTML = `
         <h2 style="flex: 1; margin: 0;">My Notebooks</h2>
         <button class="toolbar-btn run-btn" onclick="createNewNotebook()">+ New Notebook</button>
+        <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)">🔑 Providers</button>
       `;
 
       const notebooks = notebookRegistry.notebookOrder.map(id => notebookRegistry.notebooks[id]);
@@ -527,6 +528,7 @@ let notebookRegistry = {
         <button class="toolbar-btn run-btn" onclick="runAllCells()">▶ Run All</button>
         <button class="toolbar-btn" onclick="runMarkdownCells()">▶ Run Markdown</button>
         <button class="toolbar-btn" onclick="openStorageManager()" title="Inspect and clean ML caches">💾 Storage</button>
+        <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)">🔑 Providers</button>
         <button class="toolbar-btn" onclick="toggleMlExperiments()">🧪 Experiments</button>
         <div class="gpu-indicator" id="gpu-indicator">
           <span class="gpu-dot idle" id="gpu-dot"></span>

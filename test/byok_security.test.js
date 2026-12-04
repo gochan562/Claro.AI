@@ -34,6 +34,16 @@ function makeWindow() {
       <div id="gpu-terminal"></div>
       <div class="gpu-indicator" id="gpu-indicator"><span class="gpu-dot idle" id="gpu-dot"></span>
         <div class="gpu-tooltip" id="gpu-tooltip"></div></div>
+      <div id="providers-modal" class="modal"><div class="modal-content">
+        <div class="modal-header"><h3>🔑 GPU Providers</h3></div>
+        <div class="modal-body">
+          <div id="provider-list"></div>
+          <select id="provider-type-select"><option value="runpod">RunPod Serverless</option>
+            <option value="openai">Custom OpenAI-compatible endpoint</option></select>
+          <div id="provider-form"></div>
+          <div id="provider-test-result"></div>
+        </div>
+      </div></div>
     </body></html>`,
     { url: 'http://localhost:5000/', runScripts: 'outside-only' });
   const w = dom.window;
@@ -273,6 +283,36 @@ async function main() {
     assert.strictEqual(w.resolveCellProviderId(nb, inference), p.id, 'inference cell inherits the loader selection');
     w.setCellProvider(loader.id, 'auto');
     assert.strictEqual(w.resolveCellProviderId(nb, inference), null, 'auto → null (ZeroGPU default)');
+  });
+
+  // ── 10. the Providers button exists in EVERY toolbar the app renders ──
+  // Regression: the button was only in the static dashboard.html toolbar;
+  // renderNotebookList/renderNotebookEditor overwrite toolbar.innerHTML, so
+  // the button vanished after boot / when opening a notebook.
+  await test('10. Providers button persists across notebook list and editor toolbars; modal opens', async () => {
+    const { w } = makeWindow();
+    w.loadAllNotebooks();
+    w.renderUI(); // list mode → JS-rendered toolbar
+    let toolbar = w.document.querySelector('.notebook-toolbar');
+    assert(toolbar.innerHTML.includes('openProviderManager()'),
+      'list-mode toolbar must offer the Providers button');
+    w.createNewNotebook(); // switches to edit mode + renders editor toolbar
+    toolbar = w.document.querySelector('.notebook-toolbar');
+    assert(toolbar.innerHTML.includes('openProviderManager()'),
+      'editor toolbar must offer the Providers button');
+    // the modal opens from the editor and renders its form
+    w.openProviderManager();
+    const modal = w.document.getElementById('providers-modal');
+    assert(modal.classList.contains('active'), 'providers modal opens in edit mode');
+    assert(w.document.getElementById('provider-form').innerHTML.includes('provider-endpoint'),
+      'RunPod form rendered');
+    w.renderProviderForm.call(w); // type switch → OpenAI form also renders
+    w.document.getElementById('provider-type-select').value = 'openai';
+    w.renderProviderForm();
+    assert(w.document.getElementById('provider-form').innerHTML.includes('provider-url'),
+      'OpenAI-compatible form rendered');
+    w.closeProviderManager();
+    assert(!modal.classList.contains('active'), 'modal closes');
   });
 
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);

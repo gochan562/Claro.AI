@@ -2997,6 +2997,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
           <span class="cell-type">${typeLabel}</span>
           <div class="cell-controls">
             ${cell.type === 'model' ? '<button class="cell-btn" onclick="openModelPicker(' + cell.id + ')">Select Model</button>' : ''}
+            ${cell.type === 'model' ? providerSelectHtml(cell) : ''}
             ${cell.type !== 'parameter' ? `<button class="cell-btn run" onclick="runCell(${cell.id})">▶ Run</button>` : ''}
             <button class="cell-btn delete" onclick="deleteCell(${cell.id})">Delete</button>
           </div>
@@ -5014,6 +5015,20 @@ function buildTaskAwareInputs(internalTask, fields) {
       }
       const inputs = built.inputs;
 
+      // BYOK routing: a provider explicitly selected on the model cell
+      // executes this request instead of ZeroGPU. 'auto'/null keeps the
+      // existing ZeroGPU behavior; a disconnected selection is a hard error —
+      // never a silent switch to ZeroGPU.
+      const selectedProvider = resolveCellProviderId(notebook, cell);
+      if (selectedProvider) {
+        if (!(window.Byok && window.Byok.get(selectedProvider))) {
+          writeGpuLine('❌ The selected GPU provider is not connected. Session credentials are memory-only — reconnect it under 🔑 Providers, or set the cell back to Auto / ZeroGPU.', 'red');
+          setGpuState('disconnected');
+          return null;
+        }
+        return runCellViaByok(cell, { modelId, task, inputs }, selectedProvider, false);
+      }
+
       writeGpuLine(`↗ POST /api/zerogpu-run  model=${modelId}  task=${task} (${resolved.internal})` +
         (inputs.max_new_tokens ? `  max_new_tokens=${inputs.max_new_tokens}` : '') +
         (inputs.prompt_format && inputs.prompt_format !== 'auto' ? `  prompt_format=${inputs.prompt_format}` : ''), 'gray');
@@ -5055,6 +5070,20 @@ function buildTaskAwareInputs(internalTask, fields) {
 
         if (!res.ok || data.error) {
           for (const l of formatZeroGpuRunError(data)) writeGpuLine(l.text, l.color);
+          // Auto-mode fallback: only when the user did NOT pick a provider and
+          // ZeroGPU itself is unavailable or out of quota. Validation and
+          // model errors never trigger a provider switch.
+          const errCode = String(data.code || '');
+          const zerogpuUnavailable = ['space_unavailable', 'gpu_unavailable',
+            'zerogpu_quota', 'zerogpu_quota_exceeded'].includes(errCode);
+          if (zerogpuUnavailable && window.Byok) {
+            const fallbackId = window.Byok.firstCapable(task);
+            if (fallbackId) {
+              const fp = window.Byok.get(fallbackId);
+              writeGpuLine(`♻ ZeroGPU unavailable (${errCode}) — falling back to your provider "${fp ? fp.name : fallbackId}". Set the cell's provider explicitly to disable fallback.`, 'yellow');
+              return runCellViaByok(cell, { modelId, task, inputs }, fallbackId, true);
+            }
+          }
           return null;
         }
         const text = (data.output || '').trim();
@@ -5169,9 +5198,208 @@ function buildTaskAwareInputs(internalTask, fields) {
       }
     }
 
+
+    // ── BYOK: Bring Your Own GPU ────────────────────────────────────────────
+    // Provider selection, execution routing, and the provider-manager modal.
+    // Credentials never pass through here: they live inside the Byok module's
+    // memory (public/byok.js) and travel only browser → provider. Notebook
+    // serialization stores just the provider id on modelInfo.
+
+    // An inference cell executes with its loader model cell's selection.
+    function resolveCellProviderId(notebook, cell) {
+      let modelCell = null;
+      if (cell.type === 'model') modelCell = cell;
+      else if (cell.modelInfo?.role === 'inference') {
+        modelCell = notebook.cells.find(c => c.id === cell.modelInfo.loaderCellId && c.type === 'model');
+      }
+      const pid = modelCell?.modelInfo?.providerId;
+      return (pid && pid !== 'auto') ? pid : null;
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function providerSelectHtml(cell) {
+      const selected = (cell.modelInfo && cell.modelInfo.providerId) || 'auto';
+      const opts = [`<option value="auto" ${selected === 'auto' ? 'selected' : ''}>⚡ Auto / ZeroGPU</option>`];
+      const byok = (window.Byok && window.Byok.list()) || [];
+      for (const p of byok) {
+        const label = `${p.name} (${p.type === 'runpod' ? 'RunPod' : 'OpenAI-compat'})${p.verified ? '' : ' · unverified'}`;
+        opts.push(`<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${escapeHtml(label)}</option>`);
+      }
+      if (selected !== 'auto' && !byok.some((p) => p.id === selected)) {
+        opts.push(`<option value="${escapeHtml(selected)}" selected>⚠ provider disconnected</option>`);
+      }
+      return `<select class="cell-btn provider-select" style="max-width:170px;" onchange="setCellProvider(${cell.id}, this.value)" title="Execution provider for this model cell">${opts.join('')}</select>`;
+    }
+
+    function setCellProvider(cellId, value) {
+      const notebook = getActiveNotebook();
+      if (!notebook) return;
+      const cell = notebook.cells.find(c => c.id === cellId);
+      if (!cell || !cell.modelInfo) return;
+      cell.modelInfo.providerId = (value === 'auto' || !value) ? null : String(value);
+      updateNotebook();
+    }
+
+    async function runCellViaByok(cell, prepared, providerId, isFallback) {
+      const info = window.Byok.get(providerId);
+      const pname = info ? info.name : providerId;
+      setGpuState('checking');
+      writeGpuLine(`↗ Executing via ${isFallback ? 'fallback provider ' : ''}${pname}${info ? ` (${info.type})` : ''}  model=${prepared.modelId}  task=${prepared.task}`, 'gray');
+      try {
+        const result = await window.Byok.execute(
+          { model_id: prepared.modelId, task: prepared.task, inputs: prepared.inputs },
+          { providerId, onLine: (line, color) => writeGpuLine(String(line), color || 'gray') }
+        );
+        const text = (result.output || '').trim();
+        if (text) for (const line of text.split('\n')) writeGpuLine(line);
+        writeGpuLine('✔ Done.', 'green');
+        setGpuState('connected');
+        return text || '✅ Executed successfully (no output)';
+      } catch (err) {
+        setGpuState('disconnected');
+        const code = err && err.code ? err.code : 'byok_provider_error';
+        writeGpuLine(`❌ ${pname}: ${err && err.message ? err.message : String(err)}`, 'red');
+        writeGpuLine(`   (error code: ${code})`, 'gray');
+        return null;
+      }
+    }
+
+    // ── Provider manager modal ─────────────────────────────────────────────
+    function openProviderManager() {
+      const modal = document.getElementById('providers-modal');
+      if (!modal) return;
+      modal.classList.add('active');
+      renderProviderForm();
+      renderProviderList();
+      const el = document.getElementById('provider-test-result');
+      if (el) el.innerHTML = '';
+    }
+
+    function closeProviderManager() {
+      const modal = document.getElementById('providers-modal');
+      if (modal) modal.classList.remove('active');
+    }
+
+    function renderProviderForm() {
+      const typeSel = document.getElementById('provider-type-select');
+      const type = typeSel ? typeSel.value : 'runpod';
+      const form = document.getElementById('provider-form');
+      if (!form) return;
+      const input = (id, label, placeholder, pwd) =>
+        `<div style="margin-bottom:6px;"><label style="font-size:12px;color:#94a3b8;display:block;">${label}</label>` +
+        `<input id="${id}" type="${pwd ? 'password' : 'text'}" placeholder="${placeholder}" autocomplete="off" ` +
+        `style="width:100%;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:6px 8px;font-size:12.5px;" /></div>`;
+      if (type === 'runpod') {
+        form.innerHTML =
+          input('provider-name', 'Display name', 'My RunPod worker') +
+          input('provider-endpoint', 'Endpoint ID (from your RunPod Serverless endpoint)', 'e.g. abcdefghi1234 — created in your RunPod dashboard') +
+          input('provider-key', 'RunPod API key', 'rpa_…', true) +
+          `<p style="color:#64748b;font-size:11.5px;margin:6px 0 8px;">Your endpoint's worker must implement the Claro.AI JSON contract (docs/BYOK.md). Claro.AI never creates endpoints in your account.</p>`;
+      } else {
+        form.innerHTML =
+          input('provider-name', 'Display name', 'My OpenAI-compatible endpoint') +
+          input('provider-url', 'Base URL (http/https, ends at the API root)', 'https://api.openai.com/v1') +
+          input('provider-model', 'Model name', 'e.g. gpt-4o-mini, llama-3-8b') +
+          input('provider-key', 'API key', 'sk-…', true) +
+          input('provider-headers', 'Additional headers (JSON, optional)', '{"X-Custom-Header": "value"}') +
+          `<p style="color:#64748b;font-size:11.5px;margin:6px 0 8px;">Requests go directly from your browser (chat completions + embeddings). Endpoints without CORS headers cannot be called from the browser.</p>`;
+      }
+      const btn = document.createElement('button');
+      btn.className = 'cell-btn run';
+      btn.onclick = connectProviderFromForm;
+      btn.textContent = 'Test & Connect';
+      form.appendChild(btn);
+    }
+
+    async function connectProviderFromForm() {
+      const resultEl = document.getElementById('provider-test-result');
+      const typeSel = document.getElementById('provider-type-select');
+      const type = typeSel ? typeSel.value : 'runpod';
+      const val = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+      let headers;
+      if (type === 'openai' && val('provider-headers')) {
+        try { headers = JSON.parse(val('provider-headers')); } catch (e) {
+          resultEl.innerHTML = '<span style="color:#f87171;">✖ Additional headers must be valid JSON.</span>';
+          return;
+        }
+      }
+      const cfg = {
+        name: val('provider-name'),
+        apiKey: val('provider-key'),
+        endpointId: val('provider-endpoint'),
+        baseUrl: val('provider-url'),
+        model: val('provider-model'),
+        headers,
+      };
+      resultEl.innerHTML = '<span style="color:#60a5fa;">Testing connection…</span>';
+      try {
+        const res = await window.Byok.connect(type, cfg);
+        resultEl.innerHTML = `<span style="color:#22c55e;">✔ Connected${res.verified ? '' : ' (UNVERIFIED — see note)'}.</span> <span style="color:#94a3b8;">${escapeHtml(res.detail)}</span>`;
+        renderProviderForm(); // clears the form — the key is not kept in inputs
+        renderProviderList();
+        renderNotebookEditor(); // refresh provider selects on model cells
+      } catch (err) {
+        const fields = err && err.fields
+          ? '<div style="color:#fbbf24;font-size:12px;">' + Object.entries(err.fields).map(([k, v]) => `${k}: ${escapeHtml(v)}`).join('<br>') + '</div>'
+          : '';
+        resultEl.innerHTML = `<span style="color:#f87171;">✖ ${escapeHtml(err.message || String(err))}</span>${fields}`;
+      }
+    }
+
+    function renderProviderList() {
+      const listEl = document.getElementById('provider-list');
+      if (!listEl) return;
+      const items = (window.Byok && window.Byok.list()) || [];
+      if (!items.length) {
+        listEl.innerHTML = '<p style="color:#64748b;font-size:12.5px;margin:4px 0;">No providers connected. Using ZeroGPU (Claro.AI capacity) by default.</p>';
+        return;
+      }
+      listEl.innerHTML = items.map((p) => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border:1px solid #1e293b;border-radius:8px;margin-bottom:6px;background:#0b1220;">
+          <div>
+            <div style="font-size:13px;color:#e2e8f0;">${p.verified ? '🟢' : '🟡'} ${escapeHtml(p.name)} <span style="color:#64748b;font-size:11.5px;">· ${escapeHtml(p.detail)}</span></div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="cell-btn" onclick="retestProviderById('${p.id}')">Test</button>
+            <button class="cell-btn delete" onclick="removeProviderById('${p.id}')">Remove</button>
+          </div>
+        </div>`).join('');
+    }
+
+    async function retestProviderById(id) {
+      const resultEl = document.getElementById('provider-test-result');
+      if (resultEl) resultEl.innerHTML = '<span style="color:#60a5fa;">Testing connection…</span>';
+      try {
+        const r = await window.Byok.testProvider(id);
+        if (resultEl) resultEl.innerHTML = `<span style="color:#22c55e;">✔ ${escapeHtml(r.detail)}</span>`;
+        renderProviderList();
+        renderNotebookEditor();
+      } catch (err) {
+        if (resultEl) resultEl.innerHTML = `<span style="color:#f87171;">✖ ${escapeHtml(err.message || String(err))}</span>`;
+        renderProviderList();
+        renderNotebookEditor();
+      }
+    }
+
+    function removeProviderById(id) {
+      window.Byok.disconnect(id);
+      renderProviderList();
+      renderNotebookEditor();
+      const resultEl = document.getElementById('provider-test-result');
+      if (resultEl) resultEl.innerHTML = '<span style="color:#94a3b8;">Provider removed. Model cells pointing at it will refuse to run until reconnected.</span>';
+    }
+
     window.onclick = function(event) {
       const modal = document.getElementById('model-picker-modal');
       if (event.target === modal) {
         closeModelPicker();
+      }
+      const providersModal = document.getElementById('providers-modal');
+      if (event.target === providersModal) {
+        closeProviderManager();
       }
     }

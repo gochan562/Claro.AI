@@ -1725,6 +1725,7 @@
         <button class="toolbar-btn run-btn" onclick="runAllCells()">▶ Run All</button>
         <button class="toolbar-btn" onclick="runMarkdownCells()">▶ Run Markdown</button>
         <button class="toolbar-btn" onclick="openStorageManager()" title="Inspect and clean ML caches">💾 Storage</button>
+        <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)">🔑 Providers</button>
         <div class="gpu-indicator" id="gpu-indicator">
           <span class="gpu-dot idle" id="gpu-dot"></span>
           <div class="gpu-tooltip" id="gpu-tooltip">⚪ GPU: A10G · Idle (connects when you run a cell)</div>
@@ -1852,6 +1853,35 @@
       </div>
     </div>
     <!-- Storage Manager modal -->
+    <div id="providers-modal" class="modal">
+      <div class="modal-content" style="width:min(640px, 94vw);">
+        <div class="modal-header">
+          <h3>🔑 GPU Providers</h3>
+          <span class="close-modal" onclick="closeProviderManager()">&times;</span>
+        </div>
+        <div class="modal-body">
+          <p style="color:#94a3b8;font-size:12.5px;margin:0 0 10px;">
+            Connect your own paid GPU providers (BYOK). Credentials are kept in this
+            tab's memory only — never saved to disk, never sent anywhere except
+            directly to your provider. You are billed by your provider.
+            <span id="provider-session-note" style="color:#fbbf24;">Reloading the page disconnects them.</span>
+          </p>
+          <div id="provider-list" style="margin-bottom:12px;"></div>
+          <div style="border-top:1px solid #1e293b; padding-top:12px;">
+            <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+              <label style="font-size:12.5px; color:#cbd5e1;">Add a provider:</label>
+              <select id="provider-type-select" onchange="renderProviderForm()" style="background:#0f172a; color:#e2e8f0; border:1px solid #334155; border-radius:6px; padding:5px 8px; font-size:12.5px;">
+                <option value="runpod">RunPod Serverless</option>
+                <option value="openai">Custom OpenAI-compatible endpoint</option>
+              </select>
+            </div>
+            <div id="provider-form"></div>
+            <div id="provider-test-result" style="margin-top:8px; font-size:12.5px; line-height:1.5;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div id="storage-manager-modal" class="modal">
       <div class="modal-content" style="width:min(600px, 94vw);">
         <div class="modal-header">
@@ -1890,6 +1920,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/markdown/markdown.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="/pyodide_local.js"></script>
+  <script src="byok.js"></script>
   <script src="training_ui.js"></script>
   <script src="ml_experiment.js"></script>
   <script src="dashboard-app.js"></script>

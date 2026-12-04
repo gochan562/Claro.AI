@@ -33,6 +33,18 @@ Make the path from an AI idea to a working experiment shorter and easier to unde
 
 - Parameter Cells : configure inference parameters visually
 
+**🔑 Bring Your Own GPU (BYOK)**
+
+ Connect your own paid GPU providers and route model-cell inference through
+ them when Claro.AI's ZeroGPU capacity is unavailable:
+
+- RunPod Serverless endpoints (queue-based execution)
+- Any custom OpenAI-compatible endpoint (chat completions + embeddings)
+
+Credentials are session-only (browser memory), travel directly from your
+browser to your provider, and are never stored or proxied by Claro.AI. See
+[docs/BYOK.md](docs/BYOK.md).
+
 
 Notebook workspaces are persisted locally in the browser.
 

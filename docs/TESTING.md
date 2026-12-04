@@ -65,6 +65,15 @@ explicitly (`CATEGORY` map in `test/run-all.js`). Coverage by area:
   forwarding, quota/schema error classification), `zerogpu_prompt_format.test.js`,
   `zerogpu_terminal.test.js`, `zerogpu_training.test.js` (mock Space speaking
   the v2 training contract).
+- **BYOK providers (mocked)** — `byok_providers.test.js` (RunPod Serverless
+  adapter: /run → /status polling, cancel, timeout, rate limits, malformed
+  responses; OpenAI-compatible adapter: chat/embeddings payloads, streaming,
+  credential errors, URL validation; capability matrix, unsupported-task
+  rejection), `byok_security.test.js` (credentials never in serialization /
+  localStorage / logs; masked display; no server-side credential endpoints;
+  execution routing: explicit provider, disconnected-provider refusal,
+  Auto fallback only on quota/availability). See `docs/BYOK.md`. Live
+  provider behavior is NOT covered by automation.
 - **Classical ML experiments** — `ml_experiment.test.js`,
   `ml_datasets.test.js`, `ml_hf_ingest.test.js` (hermetic parts),
   `ml_hf_diag_response.test.js`, `ml_split_preview_sample.test.js`,

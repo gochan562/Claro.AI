@@ -1,5 +1,6 @@
 node_modules/
-package-lock.json
+# package-lock.json IS committed: CI runs `npm ci`, which requires it for a
+# reproducible install (see .github/workflows/ci.yml and docs/TESTING.md).
 training_outputs/
 space/__pycache__/
 __pycache__/

@@ -12,7 +12,7 @@ known limitations.
 |---|---|
 | Node.js ≥ 20 (CI uses 22) | Local development was verified on Node 26. |
 | npm ≥ 10 | For `npm ci` (lockfile-backed install). |
-| Python 3.9+ with `scikit-learn` and `pandas` | Only needed for `npm run test:python` (the classical ML pipeline tests). A CPU-only install is sufficient: `python3 -m pip install scikit-learn pandas`. |
+| Python 3.9+ with `scikit-learn`, `pandas`, `datasets` | Only needed for `npm run test:python` (the classical ML pipeline tests). A CPU-only install is sufficient: `python3 -m pip install scikit-learn pandas datasets`. `datasets` backs the real-library conversion test and the HF cache-path diagnostics (no network needed for either); without it, that one test reports an explicit skip and the rest still run. |
 | Network access | NOT required for `npm test`. Required only for the opt-in external suites (`test:external`) and `test:space`'s `test_embeddinggemma.py`, which may emit a Hugging Face rate-limit warning but works offline (it uses fake modules). |
 | GPU / ZeroGPU / Modal / HF credentials | Never required by the automated suites. No secrets are read by any test. |
 
@@ -157,6 +157,11 @@ CI.
   output tail.
 - **Test residue** — ML suites write under `ml_experiments/` and
   `ml_workspaces/`; both are safe to delete between runs.
+- **Clean-environment verification** — the Python suites were verified in a
+  fresh venv containing only the CI dependencies (`scikit-learn`, `pandas`,
+  `datasets`): `npm run test:python` passes 46/46 with it installed and 45/46
+  (1 honest skip) without it; all 7 `npm run test:space` suites pass with the
+  standard library only.
 
 ## 8. Known limitations
 

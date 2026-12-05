@@ -532,7 +532,13 @@ class HfIngestErrorsTest(unittest.TestCase):
 
     def test_tabular_conversion_shapes(self):
         # Real datasets objects, no network: ClassLabel, text, list columns.
-        from datasets import Dataset, Features, Value, ClassLabel, Sequence
+        # This exercises the REAL `datasets` library conversion semantics;
+        # skip honestly (with reason) in minimal environments that do not
+        # have it installed — CI installs datasets deliberately.
+        try:
+            from datasets import Dataset, Features, Value, ClassLabel, Sequence
+        except ImportError as e:
+            self.skipTest('the real `datasets` library is not installed in this environment (%s)' % e)
         feats = Features({'text': Value('string'),
                           'label': ClassLabel(names=['neg', 'pos']),
                           'tags': Sequence(Value('int32'))})
@@ -637,6 +643,17 @@ class IngestDiagnosticsTest(unittest.TestCase):
                 raise FakeErr('An error occurred while generating the dataset') from cause
 
         fake.load_dataset = load_dataset
+        # The real `datasets` library exposes cache configuration the
+        # diagnostics collector reads (ml/dataset_manager._hf_cache_paths).
+        # In a clean CI environment the real library is not installed, so the
+        # fake must provide the same surface — otherwise the cache-path part
+        # of the diagnostics is environment-dependent (present on dev
+        # machines, silently empty in CI).
+        fake_config = types.ModuleType('datasets.config')
+        fake_config.HF_DATASETS_CACHE = '/tmp/fake-hf/datasets'
+        fake_config.DOWNLOADED_DATASETS_PATH = '/tmp/fake-hf/downloads'
+        fake_config.DEFAULT_CACHE_PATH = '/tmp/fake-hf/default'
+        fake.config = fake_config
         sys.modules['datasets'] = fake
         try:
             with self.assertRaises(dm.DatasetError) as ctx:
@@ -650,6 +667,9 @@ class IngestDiagnosticsTest(unittest.TestCase):
         self.assertEqual(d['errno'], 28)
         self.assertEqual(d['failing_operation'], 'load_dataset')
         self.assertTrue(d['paths'], 'HF cache paths listed for disk diagnosis')
+        self.assertIn('/tmp/fake-hf/datasets', d['paths'],
+                      'library-derived HF cache path present regardless of environment')
+        self.assertTrue(d['disk'], 'statvfs captured for the listed paths')
 
     def test_runner_error_payload_includes_diagnostics(self):
         import io

@@ -60,11 +60,34 @@ app.use(helmet({
         "'self'",
         "https://cdn.jsdelivr.net",      // Pyodide 0.26.4 runtime downloads
         "https://huggingface.co",        // Model Cell Hugging Face Hub API
+        "https://api.runpod.ai",         // BYOK: RunPod Serverless API (browser-direct)
+        // BYOK custom OpenAI-compatible endpoints: CSP is an explicit origin
+        // policy, never a wildcard. Operators allowlist the exact endpoint
+        // origins they want the browser to call directly:
+        //   BYOK_ALLOWED_ENDPOINT_ORIGINS=https://api.example.com,http://localhost:11434
+        // (browser-direct execution means provider keys never touch this
+        // server; see docs/BYOK.md for the security model and the CORS
+        // caveat for arbitrary endpoints.)
+        ...byokAllowedEndpointOrigins(),
       ],
       "script-src-attr": ["'unsafe-inline'"],
     },
   },
 }));
+
+// ── BYOK endpoint origin policy (explicit allowlist, never a wildcard) ──
+// RunPod's API host is always allowed (fixed, well-known host). Any custom
+// OpenAI-compatible endpoint origin must be configured explicitly by the
+// operator via BYOK_ALLOWED_ENDPOINT_ORIGINS (comma-separated http/https
+// origins). This keeps CSP strict: arbitrary user-entered endpoints cannot
+// silently widen the page's connect permissions.
+function byokAllowedEndpointOrigins() {
+  return (process.env.BYOK_ALLOWED_ENDPOINT_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => /^https?:\/\/[A-Za-z0-9._:-]+(\/\d+)?$/.test(s) || /^https?:\/\/[A-Za-z0-9._:-]+$/.test(s))
+    .map((s) => s.replace(/\/+$/, ''));
+}
 
 // ── TEMP instance marker (diagnostic only — proves which Node process
 // served a response while investigating the stale-header report; remove
@@ -201,6 +224,11 @@ app.get('/api/gpu-config', (req, res) => {
     },
     modal: {
       configured: !!(process.env.MODAL_RUN_URL),
+    },
+    // BYOK origin policy (informational, non-secret): which custom endpoint
+    // origins this server's CSP allows the browser to call directly.
+    byok: {
+      allowedEndpointOrigins: byokAllowedEndpointOrigins(),
     },
   });
 });

@@ -11,6 +11,7 @@
 //   - default-src 'self' and the existing script-src origins are intact
 const assert = require('assert');
 const http = require('http');
+const path = require('path');
 
 const app = require('../server.js');
 
@@ -41,11 +42,12 @@ async function main() {
     assert(csp, 'server must emit a Content-Security-Policy header');
 
     const connect = directiveValue(csp, 'connect-src').split(/\s+/);
-    for (const origin of ["'self'", 'https://cdn.jsdelivr.net', 'https://huggingface.co']) {
+    for (const origin of ["'self'", 'https://cdn.jsdelivr.net', 'https://huggingface.co',
+                          'https://api.runpod.ai']) {
       assert(connect.includes(origin), `connect-src must include ${origin} (got: ${connect.join(' ')})`);
     }
     assert(!connect.includes('*'), `connect-src must not use * (got: ${connect.join(' ')})`);
-    console.log(`✓ connect-src allows Hub API: ${connect.join(' ')}`);
+    console.log(`✓ connect-src allows Hub API + RunPod BYOK: ${connect.join(' ')}`);
 
     const def = directiveValue(csp, 'default-src').split(/\s+/);
     assert(def.includes("'self'"), 'default-src must keep \'self\'');
@@ -60,6 +62,38 @@ async function main() {
   } finally {
     server.close();
   }
+
+  // ── BYOK endpoint origin policy: BYOK_ALLOWED_ENDPOINT_ORIGINS widens
+  // connect-src with exactly the configured origins (never a wildcard) and
+  // /api/gpu-config reports the same list back to the UI.
+  {
+    const { spawn } = require('child_process');
+    const child = spawn(process.execPath, [path.join(__dirname, 'csp_env_probe.js')], {
+      env: { ...process.env, BYOK_ALLOWED_ENDPOINT_ORIGINS: 'https://api.example.com, http://localhost:11434, not-a-url, javascript:alert(1)' },
+      encoding: 'utf8',
+    });
+    const out = await new Promise((resolve, reject) => {
+      let buf = '';
+      child.stdout.on('data', (d) => { buf += d; });
+      child.stderr.on('data', (d) => { buf += d; });
+      child.on('close', (code) => resolve({ code, buf }));
+      child.on('error', reject);
+    });
+    assert.strictEqual(out.code, 0, `env probe failed: ${out.buf}`);
+    const result = JSON.parse(out.buf.trim().split('\n').filter(Boolean).pop());
+    const csp = result.csp.split(';').map((s) => s.trim())
+      .find((s) => s === 'connect-src' || s.startsWith('connect-src '));
+    const connect = csp.slice('connect-src'.length).trim().split(/\s+/);
+    assert(connect.includes('https://api.example.com'), `configured origin in CSP: ${connect.join(' ')}`);
+    assert(connect.includes('http://localhost:11434'), 'second configured origin in CSP');
+    assert(!connect.includes('not-a-url') && !connect.includes('javascript:alert(1)'),
+      'invalid origins are filtered out');
+    assert(!connect.includes('*'), 'policy never degrades to *');
+    assert.deepStrictEqual(result.gpuConfigByokOrigins, ['https://api.example.com', 'http://localhost:11434'],
+      '/api/gpu-config reports the same allowlist');
+    console.log('✓ BYOK endpoint origin policy: explicit env allowlist reaches CSP + gpu-config');
+  }
+
   console.log('\nAll CSP connect-src tests passed.');
 }
 

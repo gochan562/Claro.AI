@@ -37,9 +37,22 @@
   // provider records: { id, type, name, config: {endpointId|baseUrl, model,
   // headers?}, secret } — `secret` never leaves this Map.
   const providers = new Map();
-  let nextId = 1;
 
-  const RUNPOD_API = 'https://api.runpod.io/v2';
+  // Collision-resistant provider id. The id is PERSISTED in notebook cells
+  // (modelInfo.providerId), so it must never be reused: a predictable
+  // counter (byok_1, byok_2, …) would silently re-bind an old selection to a
+  // NEW provider after a page reload + reconnect.
+  function randomId() {
+    const c = (typeof crypto !== 'undefined') ? crypto : null;
+    if (c && typeof c.randomUUID === 'function') return 'byok_' + c.randomUUID();
+    if (c && typeof c.getRandomValues === 'function') {
+      const b = c.getRandomValues(new Uint8Array(16));
+      return 'byok_' + Array.from(b).map((x) => x.toString(16).padStart(2, '0')).join('');
+    }
+    return 'byok_' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12) + '-' + Math.random().toString(36).slice(2, 12);
+  }
+
+  const RUNPOD_API = 'https://api.runpod.ai/v2'; // RunPod Serverless API host (docs.runpod.io)
   const DEFAULT_TIMEOUT_MS = 120000;
   const POLL_INTERVAL_MS = 1000;
   const MAX_POLLS = 240; // with a 1s interval this also bounds wall time
@@ -56,6 +69,7 @@
     openai: new Set([
       'text-generation', 'text2text-generation', 'summarization', 'translation',
       'question-answering', 'text-classification', 'conversational', 'embeddings',
+      'feature-extraction', 'sentence-similarity', // single + pairwise embeddings
     ]),
   };
 
@@ -101,17 +115,55 @@
     return e;
   }
 
+  // Every HTTP request gets a real timeout: the caller's AbortSignal and a
+  // per-request timer are combined into one internal AbortController, so a
+  // hung connection can never stall a run past its deadline (e.g. a RunPod
+  // /status poll that never answers).
+  let PER_REQUEST_TIMEOUT_MS = 30000;
+
+  function linkedFetch(url, init, perRequestTimeoutMs) {
+    const outer = init.signal;
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const onOuterAbort = () => ctrl.abort();
+    if (outer) {
+      if (outer.aborted) return Promise.reject(abortError(outer));
+      outer.addEventListener('abort', onOuterAbort, { once: true });
+    }
+    const timer = perRequestTimeoutMs
+      ? setTimeout(() => { timedOut = true; ctrl.abort(); }, perRequestTimeoutMs)
+      : null;
+    const done = (ok, val) => {
+      if (timer) clearTimeout(timer);
+      if (outer) outer.removeEventListener('abort', onOuterAbort);
+      return ok ? Promise.resolve(val) : Promise.reject(val);
+    };
+    return fetch(url, { ...init, signal: ctrl.signal })
+      .then((res) => done(true, res))
+      .catch((err) => {
+        if (timedOut) {
+          return done(false, new ByokError('byok_timeout',
+            `No response from ${new URL(url).host} within ${Math.round(perRequestTimeoutMs / 1000)}s (per-request timeout).`));
+        }
+        if (err && err.name === 'AbortError') return done(false, err);
+        return done(false, err);
+      });
+  }
+
   async function fetchJson(url, init, secret) {
     let res;
     try {
-      res = await fetch(url, init);
+      res = await linkedFetch(url, init, PER_REQUEST_TIMEOUT_MS);
     } catch (err) {
+      if (err instanceof ByokError) throw err;
       if (err && err.name === 'AbortError') throw err;
       // TypeError on network/CORS failure — surfaces as unreachable with a
       // CORS hint (direct browser execution; see docs/BYOK.md).
       throw new ByokError('byok_unreachable',
         `Could not reach ${new URL(url).host}: ${redact(err && err.message, secret)}. ` +
-        'If this endpoint runs locally or does not send CORS headers, the browser blocks direct calls.', undefined);
+        'If this endpoint runs locally or does not send CORS headers, the browser blocks direct calls. ' +
+        'A strict server CSP blocks it too: the Claro.AI operator must allowlist the origin via ' +
+        'BYOK_ALLOWED_ENDPOINT_ORIGINS (api.runpod.ai is always allowed).', undefined);
     }
     const raw = await res.text().catch(() => '');
     if (res.status === 401 || res.status === 403) {
@@ -171,20 +223,57 @@
     return String(cfg.baseUrl || '').trim().replace(/\/+$/, '');
   }
 
+  // Custom (user-supplied) headers must never override the headers Claro.AI
+  // itself is responsible for — especially the auth credential — nor inject
+  // forbidden hop-by-hop / sensitive headers.
+  const RESERVED_HEADERS = new Set([
+    'authorization', 'content-type', 'content-length', 'cookie', 'host',
+    'origin', 'referer', 'user-agent',
+  ]);
+
   function baseHeaders(provider) {
     const h = { 'Content-Type': 'application/json' };
-    if (provider.type === 'runpod') {
-      h.Authorization = `Bearer ${provider.secret}`;
-    } else {
-      h.Authorization = `Bearer ${provider.secret}`;
-      const extra = provider.config.headers;
-      if (extra && typeof extra === 'object') {
-        for (const [k, v] of Object.entries(extra)) {
-          if (typeof v === 'string') h[k] = v; // credentials stay local; only string headers
+    h.Authorization = `Bearer ${provider.secret}`;
+    const extra = provider.config.headers;
+    if (extra && typeof extra === 'object') {
+      for (const [k, v] of Object.entries(extra)) {
+        if (typeof v === 'string' && !RESERVED_HEADERS.has(String(k).toLowerCase())) {
+          h[k] = v;
         }
       }
     }
     return h;
+  }
+
+  // Like fetchJson but returns the raw Response without reading the body on
+  // success — required for genuine incremental SSE streaming. Failure paths
+  // still classify (auth/billing/rate-limit) by reading the error body.
+  async function fetchStreaming(url, init, secret) {
+    let res;
+    try {
+      res = await linkedFetch(url, init, PER_REQUEST_TIMEOUT_MS);
+    } catch (err) {
+      if (err instanceof ByokError) throw err;
+      if (err && err.name === 'AbortError') throw err;
+      throw new ByokError('byok_unreachable',
+        `Could not reach ${new URL(url).host}: ${redact(err && err.message, secret)}. ` +
+        'If this endpoint runs locally or does not send CORS headers, the browser blocks direct calls. ' +
+        'A strict server CSP blocks it too: the Claro.AI operator must allowlist the origin via ' +
+        'BYOK_ALLOWED_ENDPOINT_ORIGINS (api.runpod.ai is always allowed).');
+    }
+    if (res.status === 401 || res.status === 403) {
+      const raw = await res.text().catch(() => '');
+      throw new ByokError('byok_auth_failed', `Provider rejected the credentials (HTTP ${res.status}).${raw ? ' ' + redact(raw.slice(0, 200), secret) : ''}`, res.status);
+    }
+    if (res.status === 402) {
+      const raw = await res.text().catch(() => '');
+      throw new ByokError('byok_billing', `Provider reports insufficient credits or a billing problem (HTTP 402).${raw ? ' ' + redact(raw.slice(0, 200), secret) : ''}`, 402);
+    }
+    if (res.status === 429) {
+      const raw = await res.text().catch(() => '');
+      throw new ByokError('byok_rate_limited', `Provider rate limit reached (HTTP 429).${raw ? ' ' + redact(raw.slice(0, 200), secret) : ''}`, 429);
+    }
+    return res;
   }
 
   // ── RunPod adapter ────────────────────────────────────────────────────────
@@ -233,24 +322,26 @@
     if (onLine) onLine(`↗ RunPod /run  endpoint=${provider.config.endpointId}  model=${request.model_id} task=${request.task}`, 'gray');
     const deadline = Date.now() + timeoutMs;
 
-    const { res, raw } = await fetchJson(`${base}/run`, {
-      method: 'POST', headers, body: JSON.stringify(payload), signal,
-    }, provider.secret);
-    if (!res.ok) {
-      throw new ByokError('byok_provider_error',
-        `RunPod rejected the job submission (HTTP ${res.status}): ${redact(raw.slice(0, 200), provider.secret)}`, res.status);
-    }
-    let job;
-    try { job = JSON.parse(raw); } catch (e) {
-      throw new ByokError('byok_malformed', `RunPod /run returned non-JSON: ${redact(raw.slice(0, 200), provider.secret)}`, res.status);
-    }
-    if (!job || typeof job.id !== 'string') {
-      throw new ByokError('byok_malformed', `RunPod /run response has no job id: ${redact(raw.slice(0, 200), provider.secret)}`);
-    }
-
-    // Poll /status/{jobId} — bounded by MAX_POLLS and the caller deadline.
-    // Abort at any point sends a best-effort /cancel before surfacing.
+    // Submit + poll are wrapped together: a user abort at ANY point (during
+    // submission or while polling) stops polling and sends a best-effort
+    // /cancel for the job when its id is known.
+    let job = null;
     try {
+      const { res, raw } = await fetchJson(`${base}/run`, {
+        method: 'POST', headers, body: JSON.stringify(payload), signal,
+      }, provider.secret);
+      if (!res.ok) {
+        throw new ByokError('byok_provider_error',
+          `RunPod rejected the job submission (HTTP ${res.status}): ${redact(raw.slice(0, 200), provider.secret)}`, res.status);
+      }
+      try { job = JSON.parse(raw); } catch (e) {
+        throw new ByokError('byok_malformed', `RunPod /run returned non-JSON: ${redact(raw.slice(0, 200), provider.secret)}`, res.status);
+      }
+      if (!job || typeof job.id !== 'string') {
+        throw new ByokError('byok_malformed', `RunPod /run response has no job id: ${redact(raw.slice(0, 200), provider.secret)}`);
+      }
+
+      // Poll /status/{jobId} — bounded by MAX_POLLS and the caller deadline.
       for (let i = 0; i < MAX_POLLS; i++) {
         if (Date.now() > deadline) {
           cancelRunpodJob(provider, job.id).catch(() => {});
@@ -291,8 +382,11 @@
       throw new ByokError('byok_timeout', `RunPod job ${job.id} exceeded the polling limit (${MAX_POLLS} polls). A cancel was requested.`);
     } catch (err) {
       if (err && err.name === 'AbortError') {
-        cancelRunpodJob(provider, job.id).catch(() => {});
-        throw new ByokError('byok_cancelled', 'RunPod execution was cancelled by the user; a cancel was sent for job ' + job.id + '.');
+        if (job && typeof job.id === 'string') {
+          cancelRunpodJob(provider, job.id).catch(() => {});
+          throw new ByokError('byok_cancelled', 'RunPod execution was cancelled by the user; a cancel was sent for job ' + job.id + '.');
+        }
+        throw new ByokError('byok_cancelled', 'RunPod execution was cancelled by the user.');
       }
       throw err;
     }
@@ -320,6 +414,17 @@
   }
 
   // ── OpenAI-compatible adapter ─────────────────────────────────────────────
+  function cosineSimilarity(a, b) {
+    let dot = 0, na = 0, nb = 0;
+    for (let i = 0; i < a.length; i++) {
+      dot += a[i] * b[i];
+      na += a[i] * a[i];
+      nb += b[i] * b[i];
+    }
+    if (na === 0 || nb === 0) return 0;
+    return dot / (Math.sqrt(na) * Math.sqrt(nb));
+  }
+
   function chatMessagesForTask(task, inputs) {
     const inp = inputs || {};
     const prompt = typeof inp.prompt === 'string' ? inp.prompt : '';
@@ -368,20 +473,35 @@
     const url = `${base}/chat/completions`;
 
     if (request.task === 'embeddings' || request.task === 'feature-extraction' || request.task === 'sentence-similarity') {
-      const text = typeof inp.text1 === 'string' && inp.text1 ? inp.text1 : (typeof inp.prompt === 'string' ? inp.prompt : '');
-      const { res, raw } = await fetchJson(`${base}/embeddings`, {
-        method: 'POST', headers, signal,
-        body: JSON.stringify({ model: provider.config.model, input: text }),
-      }, provider.secret);
-      if (!res.ok) throw openaiHttpError(res, raw, provider.secret);
-      let body;
-      try { body = JSON.parse(raw); } catch (e) {
-        throw new ByokError('byok_malformed', `Embeddings response was not valid JSON: ${redact(raw.slice(0, 200), provider.secret)}`);
+      const ti = (inp && typeof inp.task_inputs === 'object' && inp.task_inputs) || inp;
+      const embed = async (text) => {
+        const { res, raw } = await fetchJson(`${base}/embeddings`, {
+          method: 'POST', headers, signal,
+          body: JSON.stringify({ model: provider.config.model, input: text }),
+        }, provider.secret);
+        if (!res.ok) throw openaiHttpError(res, raw, provider.secret);
+        let body;
+        try { body = JSON.parse(raw); } catch (e) {
+          throw new ByokError('byok_malformed', `Embeddings response was not valid JSON: ${redact(raw.slice(0, 200), provider.secret)}`);
+        }
+        const vec = body && body.data && body.data[0] && body.data[0].embedding;
+        if (!Array.isArray(vec)) {
+          throw new ByokError('byok_malformed', 'Embeddings response did not contain data[0].embedding.');
+        }
+        return vec;
+      };
+      if (request.task === 'sentence-similarity' && typeof ti.text2 === 'string' && ti.text2) {
+        // GENUINE sentence similarity: embed both sentences, cosine similarity.
+        const text1 = typeof ti.text1 === 'string' ? ti.text1 : (typeof inp.prompt === 'string' ? inp.prompt : '');
+        const [v1, v2] = await Promise.all([embed(text1), embed(ti.text2)]);
+        if (v1.length !== v2.length) {
+          throw new ByokError('byok_malformed',
+            `The endpoint returned embeddings of different dimensions (${v1.length} vs ${v2.length}); cannot compare.`);
+        }
+        const cos = cosineSimilarity(v1, v2);
+        return { output: `Cosine similarity: ${cos.toFixed(4)} (dim=${v1.length})` };
       }
-      const vec = body && body.data && body.data[0] && body.data[0].embedding;
-      if (!Array.isArray(vec)) {
-        throw new ByokError('byok_malformed', 'Embeddings response did not contain data[0].embedding.');
-      }
+      const vec = await embed(typeof inp.prompt === 'string' ? inp.prompt : (typeof ti.text1 === 'string' ? ti.text1 : ''));
       return { output: `Embedding (dim=${vec.length}): [${vec.slice(0, 4).map((n) => Number(n).toFixed(4)).join(', ')}${vec.length > 4 ? ', …' : ''}]` };
     }
 
@@ -397,28 +517,46 @@
 
     if (onLine) onLine(`↗ ${base}/chat/completions  model=${provider.config.model} task=${request.task}${useStream ? ' (streaming)' : ''}`, 'gray');
 
-    const { res, raw } = await fetchJson(url, {
+    // The per-request timeout (30s) inside linkedFetch bounds a hung HTTP
+    // request; the caller's AbortSignal bounds the whole run.
+    const res = await fetchStreaming(url, {
       method: 'POST', headers, signal, body: JSON.stringify(body),
     }, provider.secret);
-    if (!res.ok) throw openaiHttpError(res, raw, provider.secret);
+    if (!res.ok) {
+      const raw = await res.text().catch(() => '');
+      throw openaiHttpError(res, raw, provider.secret);
+    }
 
     const ctype = String(res.headers && res.headers.get ? res.headers.get('content-type') || '' : '');
-    if (useStream && ctype.includes('text/event-stream')) {
-      // SSE stream: accumulate `data:` frames; deltas carry content pieces.
+    if (useStream && ctype.includes('text/event-stream') && res.body && typeof res.body.getReader === 'function') {
+      // GENUINE incremental SSE: each network chunk is parsed as it arrives
+      // and its deltas are pushed to onLine immediately — the terminal shows
+      // tokens while the request is still in flight.
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
       let acc = '';
-      for (const line of raw.split('\n')) {
-        const l = line.trim();
-        if (!l.startsWith('data:')) continue;
-        const data = l.slice(5).trim();
-        if (data === '[DONE]') break;
-        try {
-          const j = JSON.parse(data);
-          const delta = j.choices && j.choices[0] && ((j.choices[0].delta && j.choices[0].delta.content) || (j.choices[0].message && j.choices[0].message.content));
-          if (typeof delta === 'string' && delta) {
-            acc += delta;
-            if (onLine) onLine(delta); // live terminal feed
-          }
-        } catch (_) { /* keep-alive comments and partial frames are ignored */ }
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line.startsWith('data:')) continue;
+          const data = line.slice(5).trim();
+          if (data === '[DONE]') continue;
+          try {
+            const j = JSON.parse(data);
+            const ch = j.choices && j.choices[0];
+            const delta = ch && ((ch.delta && ch.delta.content) || (ch.message && ch.message.content));
+            if (typeof delta === 'string' && delta) {
+              acc += delta;
+              if (onLine) onLine(delta); // live terminal feed
+            }
+          } catch (_) { /* keep-alive comments and partial frames are ignored */ }
+        }
       }
       if (!acc.trim()) {
         throw new ByokError('byok_malformed', 'Streaming response contained no content deltas.');
@@ -427,6 +565,7 @@
     }
 
     // Non-streaming JSON (also covers servers that ignore the stream flag).
+    const raw = await res.text();
     let out;
     try { out = JSON.parse(raw); } catch (e) {
       throw new ByokError('byok_malformed', `Chat completion response was not valid JSON: ${redact(raw.slice(0, 200), provider.secret)}`);
@@ -484,7 +623,7 @@
       throw e;
     }
     const provider = {
-      id: `byok_${nextId++}`,
+      id: randomId(),
       type,
       name: String(cfg.name).trim(),
       config: {},
@@ -529,8 +668,16 @@
   function get(id) {
     const p = providers.get(id);
     if (!p) return null;
-    return { id: p.id, type: p.type, name: p.name, verified: p.verified, config: { ...p.config, headers: p.config.headers ? { ...p.config.headers } : undefined } };
-  } // deliberately NO secret in get()
+    // Deliberately NO secret and NO custom header values (those may carry
+    // additional credentials like X-API-Key). Custom headers are only ever
+    // readable through the value `true` marker here.
+    const cfg = {};
+    if (p.config.endpointId !== undefined) cfg.endpointId = p.config.endpointId;
+    if (p.config.baseUrl !== undefined) cfg.baseUrl = p.config.baseUrl;
+    if (p.config.model !== undefined) cfg.model = p.config.model;
+    if (p.config.headers !== undefined) cfg.hasCustomHeaders = true;
+    return { id: p.id, type: p.type, name: p.name, verified: p.verified, config: cfg };
+  }
 
   function capabilities(id) {
     const p = providers.get(id);
@@ -587,6 +734,11 @@
     testProvider, execute,
     // exported for tests / introspection — never exposes secrets
     _errorClass: ByokError,
-    _internal: { redact, maskKey, validateConfig, chatMessagesForTask, runpodNormalizeOutput, baseUrlOf },
+    _internal: {
+      redact, maskKey, validateConfig, chatMessagesForTask, runpodNormalizeOutput,
+      baseUrlOf, cosineSimilarity, RESERVED_HEADERS,
+      // test hooks (no production caller)
+      setPerRequestTimeoutForTests: (ms) => { PER_REQUEST_TIMEOUT_MS = ms; },
+    },
   };
 })();

@@ -36,7 +36,7 @@ Connect with: **display name**, **endpoint ID**, **RunPod API key**.
    with a worker you control. **Claro.AI never creates endpoints in your
    account and never deploys workers.**
 2. The endpoint's worker must implement this JSON contract — Claro.AI sends
-   `POST https://api.runpod.io/v2/<endpoint-id>/run` with:
+   `POST https://api.runpod.ai/v2/<endpoint-id>/run` with:
    ```json
    {
      "input": {
@@ -73,9 +73,10 @@ extra headers (flat JSON object).
   `temperature` / `top_p` pass through when present.
 - **Embeddings** go to `POST <base>/embeddings` with `{model, input}`.
 - **Streaming**: when a model cell runs with the GPU console open, the
-  endpoint is asked for SSE streaming and deltas are displayed live. If the
-  server ignores `stream` and returns JSON, that is handled too (one request,
-  never double-billed).
+  endpoint is asked for SSE streaming and deltas are displayed **live as they
+  arrive** (chunks are parsed incrementally, not after the body completes). If
+  the server ignores `stream` and returns JSON, that is handled too (one
+  request, never double-billed).
 - **Test & Connect** calls `GET <base>/models`:
   - `200` → verified (credentials accepted; the listed model names are shown).
   - `404` → reachable but no model listing; the provider is saved as
@@ -105,6 +106,23 @@ support the specific model):
 Selecting a provider for an unsupported task is rejected with an explanation —
 never silently routed elsewhere.
 
+## CSP and custom endpoints (origin policy)
+
+Claro.AI serves a strict Content-Security-Policy. The browser may call:
+- `https://api.runpod.ai` (always allowed — fixed, well-known host), and
+- **only** the custom endpoint origins the server operator explicitly
+  allowlists via the `BYOK_ALLOWED_ENDPOINT_ORIGINS` environment variable,
+  e.g. `BYOK_ALLOWED_ENDPOINT_ORIGINS=https://api.example.com,http://localhost:11434`.
+
+There is deliberately **no wildcard**: a user-entered endpoint URL can never
+silently widen the page's network permissions. If a custom endpoint is
+unreachable (`byok_unreachable`), the cause is either missing CORS headers on
+the endpoint or a missing CSP allowlist entry — add the origin to the env var
+and restart the server. `GET /api/gpu-config` reports the configured list
+(`byok.allowedEndpointOrigins`). This is an operator-level setting because
+with browser-direct execution the operator and the user are typically the same
+person running Claro.AI locally.
+
 ## Credentials: how they are handled
 
 - **Session-only, in memory.** Keys live in the browser tab's memory for as
@@ -116,7 +134,11 @@ never silently routed elsewhere.
   proxies your provider keys, and keys are never sent to Hugging Face Spaces
   or any other service.
 - **Masked after entry.** Keys are shown once in the connect form (as a
-  password field) and never again — lists show only `••••last4`.
+  password field) and never again — lists show only `••••last4`. Optional
+  custom header values (which may carry additional credentials) are never
+  readable back at all; settings only expose a "has custom headers" marker.
+  Custom headers also cannot override reserved headers (Authorization,
+  Content-Type, Cookie, …).
 - **Redacted from errors.** If a provider echoes your key in an error body,
   Claro.AI scrubs it before displaying anything.
 - **No key in notebook data.** Notebook serialization stores only the
@@ -148,6 +170,9 @@ consume Claro.AI's ZeroGPU quota as today.
 - RunPod workers must implement the documented contract; generic workers with
   different request/response shapes are not auto-adapted (v1 has no request
   templates). A successful connection test does not verify model support.
+- Arbitrary custom endpoints require CORS headers on the endpoint **and** an
+  explicit CSP allowlist entry (`BYOK_ALLOWED_ENDPOINT_ORIGINS`) on the
+  Claro.AI server — see the origin-policy section above.
 - Image generation through BYOK is not implemented.
 - Streaming is display-only (live deltas in the GPU console); the complete
   text is what lands in the notebook cell.

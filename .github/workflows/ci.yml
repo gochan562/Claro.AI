@@ -46,10 +46,12 @@ jobs:
           python-version: '3.11'
 
       - name: Install CPU-only ML dependencies
-        # scikit-learn/pandas power the classical ML pipeline tests; the
-        # Space suites stub torch/transformers themselves and need nothing
+        # scikit-learn/pandas power the classical ML pipeline tests; `datasets`
+        # backs the real-library conversion test (test_tabular_conversion_shapes)
+        # and the HF cache-path diagnostics (no network needed for either).
+        # The Space suites stub torch/transformers themselves and need nothing
         # beyond the standard library.
-        run: python -m pip install --quiet scikit-learn pandas
+        run: python -m pip install --quiet scikit-learn pandas datasets
 
       - name: Run ML pipeline tests
         run: npm run test:python

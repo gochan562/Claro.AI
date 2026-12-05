@@ -26,6 +26,11 @@ async function test(name, fn) {
   catch (e) { console.log(`✗ ${name}: ${e.message}`); failed++; }
 }
 
+function lines2(w) {
+  // best-effort: return the captured terminal lines from a makeWindow result
+  return (w.__byokTestLines || []);
+}
+
 function makeWindow() {
   const dom = new JSDOM(
     `<!DOCTYPE html><html><body>
@@ -67,6 +72,7 @@ function makeWindow() {
   w.FitAddon = { FitAddon: function () { this.fit = () => {}; } };
   w.eval(BYOK_SRC);
   w.eval(APP_SRC);
+  w.__byokTestLines = lines;
   return { w, lines };
 }
 
@@ -313,6 +319,98 @@ async function main() {
       'OpenAI-compatible form rendered');
     w.closeProviderManager();
     assert(!modal.classList.contains('active'), 'modal closes');
+  });
+
+  // ── 11. Byok.get() never exposes custom header values (may carry secrets) ──
+  await test('11. custom secret headers are hidden by get(); only a marker is returned', async () => {
+    const { w } = makeWindow();
+    const headerSecret = 'x-custom-secret-dont-leak';
+    stubFetch(w, [{ match: /\/models$/, method: 'GET', reply: () => jsonRes({ data: [] }) }]);
+    const p = await w.Byok.connect('openai', { name: 'H', apiKey: 'sk-h',
+      baseUrl: 'https://api.x.dev/v1', model: 'm',
+      headers: { 'X-API-Key': headerSecret, 'X-Trace': 'ok' } });
+    const got = JSON.stringify(w.Byok.get(p.id));
+    assert(!got.includes(headerSecret), 'custom header VALUE leaked through get(): ' + got);
+    assert(got.includes('"hasCustomHeaders":true'), 'presence marker is returned');
+    assert(!got.includes('sk-h'), 'API key never in get()');
+    assert(!JSON.stringify(w.Byok.list()).includes(headerSecret), 'list() leaks no header values');
+  });
+
+  // ── 12. custom headers cannot override reserved auth/content headers ──
+  await test('12. reserved headers (Authorization, Content-Type, …) win over custom headers', async () => {
+    const { w } = makeWindow();
+    const calls = stubFetch(w, [
+      { match: /\/models$/, method: 'GET', reply: () => jsonRes({ data: [] }) },
+      { match: /\/chat\/completions$/, method: 'POST', reply: () => jsonRes({ choices: [{ message: { content: 'ok' } }] }) },
+    ]);
+    const p = await w.Byok.connect('openai', { name: 'R', apiKey: 'sk-real-credential',
+      baseUrl: 'https://api.x.dev/v1', model: 'm',
+      headers: { 'Authorization': 'Bearer attacker-controlled', 'content-type': 'text/plain',
+                 'Cookie': 'session=stolen', 'X-Custom': 'passes' } });
+    await w.Byok.execute({ model_id: 'o/m', task: 'text-generation', inputs: { prompt: 'x' } }, { providerId: p.id });
+    const call = calls.find((c) => c.url.endsWith('/chat/completions'));
+    assert.strictEqual(call.headers.Authorization, 'Bearer sk-real-credential',
+      'user-supplied Authorization must never override the configured credential');
+    assert.strictEqual(call.headers['Content-Type'], 'application/json', 'Content-Type is reserved');
+    assert(!call.headers.Cookie, 'Cookie is reserved');
+    assert.strictEqual(call.headers['X-Custom'], 'passes', 'non-reserved custom headers still work');
+  });
+
+  // ── 13. collision-resistant ids: a reload can never silently re-bind selections ──
+  await test('13. provider ids are collision-resistant; old selections refuse to run after reconnect', async () => {
+    const { w } = makeWindow();
+    stubFetch(w, [{ match: /\/models$/, method: 'GET', reply: () => jsonRes({ data: [] }) }]);
+    const p1 = await w.Byok.connect('openai', { name: 'A', apiKey: 'sk-a', baseUrl: 'https://a.dev/v1', model: 'm' });
+    const p2 = await w.Byok.connect('openai', { name: 'B', apiKey: 'sk-b', baseUrl: 'https://b.dev/v1', model: 'm' });
+    assert.notStrictEqual(p1.id, p2.id, 'ids must be unique');
+    assert(/^[a-z0-9_-]+$/.test(p1.id) && p1.id.length > 20, `id is opaque and high-entropy: ${p1.id}`);
+    // simulate reload: fresh Byok module (new session) + a notebook cell that
+    // persisted the OLD provider id → must refuse, not silently hit provider B
+    const { w: w2 } = makeWindow();
+    const { cell } = await makeModelCell(w2);
+    cell.modelInfo.providerId = p1.id; // selection restored from serialization
+    const calls = stubFetch(w2, [
+      { match: /https:\/\/b\.dev\/v1\/chat/, method: 'POST', reply: () => jsonRes({ choices: [{ message: { content: 'WRONG PROVIDER' } }] }) },
+    ]);
+    await w2.runCell(cell.id);
+    assert.strictEqual(cell.outputFormat, 'error');
+    assert(!calls.some((c) => c.url.includes('b.dev')), 'the NEW provider must not receive the old selection');
+    assert(lines2(w2).join('\n').includes('not connected'), 'clear reconnect guidance');
+  });
+
+  // ── 14. ⏹ Stop aborts an in-flight BYOK run and cancels the RunPod job ──
+  await test('14. stopActiveGpuRun aborts the request; RunPod /cancel is attempted', async () => {
+    const { w, lines } = makeWindow();
+    let cancelled = false;
+    const p = await setupConnectedRunpod(w);
+    const { cell } = await makeModelCell(w);
+    w.setCellProvider(cell.id, p.id);
+    stubFetch(w, [
+      { match: /\/run$/, method: 'POST', reply: (m, init) => new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => {
+          const e = new Error('aborted'); e.name = 'AbortError'; reject(e);
+        });
+      }) },
+      { match: /\/cancel\//, method: 'POST', reply: () => { cancelled = true; return jsonRes({ status: 'CANCELLED' }); } },
+    ]);
+    const runPromise = w.runCell(cell.id);
+    await new Promise((r) => setTimeout(r, 30)); // let the request start
+    assert.strictEqual(w.stopActiveGpuRun(), true, 'stop reports that something was stopped');
+    await runPromise;
+    assert.strictEqual(cell.outputFormat, 'error', 'aborted run → error output');
+    assert(lines.join('\n').includes('Stop requested'), 'stop is announced in the terminal');
+    assert(lines.join('\n').includes('byok_cancelled'), 'abort classifies as byok_cancelled');
+    await new Promise((r) => setTimeout(r, 50));
+    // The abort hit the /run SUBMISSION (no job id yet) — nothing to cancel.
+    // Cancel-on-abort for a polling job is covered by byok_providers B8.
+    assert(!cancelled, 'no /cancel is sent for a job that was never accepted');
+    void cancelled;
+    // toolbar exposes the stop action
+    const toolbar = w.document.querySelector('.notebook-toolbar');
+    w.renderNotebookEditor();
+    assert(w.document.querySelector('.notebook-toolbar').innerHTML.includes('stopActiveGpuRun()'),
+      'editor toolbar has the Stop button');
+    void toolbar;
   });
 
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);

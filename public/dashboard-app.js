@@ -466,6 +466,7 @@ let notebookRegistry = {
         <h2 style="flex: 1; margin: 0;">My Notebooks</h2>
         <button class="toolbar-btn run-btn" onclick="createNewNotebook()">+ New Notebook</button>
         <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)">🔑 Providers</button>
+        <button class="toolbar-btn" onclick="stopActiveGpuRun()" title="Stop the running GPU/BYOK request">⏹ Stop</button>
       `;
 
       const notebooks = notebookRegistry.notebookOrder.map(id => notebookRegistry.notebooks[id]);
@@ -529,6 +530,7 @@ let notebookRegistry = {
         <button class="toolbar-btn" onclick="runMarkdownCells()">▶ Run Markdown</button>
         <button class="toolbar-btn" onclick="openStorageManager()" title="Inspect and clean ML caches">💾 Storage</button>
         <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)">🔑 Providers</button>
+        <button class="toolbar-btn" onclick="stopActiveGpuRun()" title="Stop the running GPU/BYOK request">⏹ Stop</button>
         <button class="toolbar-btn" onclick="toggleMlExperiments()">🧪 Experiments</button>
         <div class="gpu-indicator" id="gpu-indicator">
           <span class="gpu-dot idle" id="gpu-dot"></span>
@@ -5246,15 +5248,21 @@ function buildTaskAwareInputs(internalTask, fields) {
       updateNotebook();
     }
 
+    // The in-flight BYOK request's AbortController — aborted by ⏹ Stop.
+    let activeByokRun = null;
+
     async function runCellViaByok(cell, prepared, providerId, isFallback) {
       const info = window.Byok.get(providerId);
       const pname = info ? info.name : providerId;
+      const controller = new AbortController();
+      activeByokRun = { controller, provider: pname };
+      writeGpuLine(`↗ Executing via ${isFallback ? 'fallback provider ' : ''}${pname}${info ? ` (${info.type})` : ''}  model=${prepared.modelId}  task=${prepared.task}   (⏹ Stop aborts this request)`, 'gray');
       setGpuState('checking');
-      writeGpuLine(`↗ Executing via ${isFallback ? 'fallback provider ' : ''}${pname}${info ? ` (${info.type})` : ''}  model=${prepared.modelId}  task=${prepared.task}`, 'gray');
       try {
         const result = await window.Byok.execute(
           { model_id: prepared.modelId, task: prepared.task, inputs: prepared.inputs },
-          { providerId, onLine: (line, color) => writeGpuLine(String(line), color || 'gray') }
+          { providerId, signal: controller.signal,
+            onLine: (line, color) => writeGpuLine(String(line), color || 'gray') }
         );
         const text = (result.output || '').trim();
         if (text) for (const line of text.split('\n')) writeGpuLine(line);
@@ -5264,10 +5272,31 @@ function buildTaskAwareInputs(internalTask, fields) {
       } catch (err) {
         setGpuState('disconnected');
         const code = err && err.code ? err.code : 'byok_provider_error';
-        writeGpuLine(`❌ ${pname}: ${err && err.message ? err.message : String(err)}`, 'red');
+        const cancelled = code === 'byok_cancelled';
+        writeGpuLine(`${cancelled ? '⏹' : '❌'} ${pname}: ${err && err.message ? err.message : String(err)}`, cancelled ? 'yellow' : 'red');
         writeGpuLine(`   (error code: ${code})`, 'gray');
         return null;
+      } finally {
+        if (activeByokRun && activeByokRun.controller === controller) activeByokRun = null;
       }
+    }
+
+    // Toolbar ⏹ Stop: aborts the in-flight BYOK request (RunPod jobs also get
+    // a provider-side /cancel) and closes any Modal SSE stream.
+    function stopActiveGpuRun() {
+      let stopped = false;
+      if (activeByokRun) {
+        activeByokRun.controller.abort();
+        writeGpuLine('⏹ Stop requested — cancelling the BYOK request…', 'yellow');
+        stopped = true;
+      }
+      if (activeStream) {
+        activeStream.close();
+        activeStream = null;
+        writeGpuLine('⏹ GPU stream closed.', 'yellow');
+        stopped = true;
+      }
+      return stopped;
     }
 
     // ── Provider manager modal ─────────────────────────────────────────────

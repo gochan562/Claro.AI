@@ -17,13 +17,18 @@ const BYOK_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'byok.js')
 let passed = 0, failed = 0;
 async function test(name, fn) {
   try { await fn(); console.log(`✓ ${name}`); passed++; }
-  catch (e) { console.log(`✗ ${name}: ${e.message}`); failed++; }
+  catch (e) { console.log(`✗ ${name}: ${e.message}`); if (process.env.DEBUG_STACK) console.log(e.stack.split('\n').slice(1, 5).join('\n')); failed++; }
 }
 
 function makeWindow() {
   const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>',
     { url: 'http://localhost:5000/', runScripts: 'outside-only' });
   const w = dom.window;
+  // jsdom does not expose TextDecoder/TextEncoder on the window realm;
+  // the streaming decoder (standard in browsers) needs them under test.
+  const { TextDecoder, TextEncoder } = require('util');
+  w.TextDecoder = TextDecoder;
+  w.TextEncoder = TextEncoder;
   w.eval(BYOK_SRC);
   return { w };
 }
@@ -150,13 +155,13 @@ async function main() {
       { providerId: p.id });
     assert.strictEqual(r.output, 'worker says hi', '{text} output normalized');
     // request contract
-    const run = calls.find((c) => c.url === 'https://api.runpod.io/v2/endp0int1d/run' && c.method === 'POST');
-    assert(run, 'POST goes to https://api.runpod.io/v2/<endpointId>/run');
+    const run = calls.find((c) => c.url === 'https://api.runpod.ai/v2/endp0int1d/run' && c.method === 'POST');
+    assert(run, 'POST goes to https://api.runpod.ai/v2/<endpointId>/run');
     assert.strictEqual(run.headers.Authorization, 'Bearer rpa_auth');
     const body = JSON.parse(run.body);
     assert.deepStrictEqual(body.input, { model_id: 'owner/model', task: 'text-generation', inputs: { prompt: 'hi', max_new_tokens: 8 } },
       'structured request rides inside `input` (docs/BYOK.md contract)');
-    const status = calls.find((c) => c.url === 'https://api.runpod.io/v2/endp0int1d/status/job-1');
+    const status = calls.find((c) => c.url === 'https://api.runpod.ai/v2/endp0int1d/status/job-1');
     assert(status && status.method === 'GET', 'polls GET /status/<jobId>');
     assert.strictEqual(status.headers.Authorization, 'Bearer rpa_auth', 'poll carries the credential');
   });
@@ -320,21 +325,101 @@ async function main() {
     assert.strictEqual(b('text-classification', { prompt: 'text' })[0].role, 'system');
   });
 
-  await test('C3. streaming: SSE deltas accumulate, feed onLine, and non-SSE JSON still parses', async () => {
+  await test('C3. streaming: GENUINE incremental SSE — deltas surface before the body completes', async () => {
     const { w } = makeWindow();
-    const calls = stubFetch(w, [
+    let calls;
+    const enc = (s) => new TextEncoder().encode(s);
+    const order = [];          // proves per-chunk processing, not end-of-body parsing
+    let firstDeltaSeen = false;
+    calls = stubFetch(w, [
       { match: /\/models$/, method: 'GET', reply: () => jsonRes({ data: [] }) },
-      { match: /\/chat\/completions$/, method: 'POST', reply: () => jsonRes(
-        'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\ndata: {"choices":[{"delta":{"content":"lo"}}]}\n\ndata: [DONE]\n\n',
-        200, { 'content-type': 'text/event-stream' }) },
+      { match: /\/chat\/completions$/, method: 'POST', reply: () => ({
+        ok: true, status: 200,
+        headers: { get: (n) => n.toLowerCase() === 'content-type' ? 'text/event-stream' : null },
+        body: new (require('stream/web').ReadableStream)({
+          async start(c) {
+            c.enqueue(enc('data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n'));
+            await new Promise((r) => setTimeout(r, 25)); // second chunk arrives later
+            order.push(firstDeltaSeen ? 'delta-before-body-end' : 'buffered');
+            c.enqueue(enc('data: {"choices":[{"delta":{"content":"lo"}}]}\n\ndata: [DONE]\n\n'));
+            c.close();
+          },
+        }),
+      }) },
     ]);
     const p = await w.Byok.connect('openai', { name: 'OAI', apiKey: 'sk-s', baseUrl: 'https://api.x.dev/v1', model: 'gpt-test' });
     const lines = [];
     const r = await w.Byok.execute({ model_id: 'o/m', task: 'text-generation', inputs: { prompt: 'x' } },
-      { providerId: p.id, stream: true, onLine: (l) => lines.push(String(l)) });
+      { providerId: p.id, stream: true, onLine: (l) => { if (l === 'Hel') firstDeltaSeen = true; lines.push(String(l)); } });
     assert.strictEqual(r.output, 'Hello');
     assert(lines.includes('Hel') && lines.includes('lo'), 'deltas streamed to the terminal');
+    assert.strictEqual(order[0], 'delta-before-body-end',
+      'the first delta reached onLine BEFORE the response body finished — incremental, not buffered');
     assert(JSON.parse(calls[1].body).stream === true, 'streaming request sets stream:true');
+
+    // fallback: a server that ignores stream:true and answers JSON still parses
+    const { w: w2 } = makeWindow();
+    stubFetch(w2, [
+      { match: /\/models$/, method: 'GET', reply: () => jsonRes({ data: [] }) },
+      { match: /\/chat\/completions$/, method: 'POST', reply: () => jsonRes({ choices: [{ message: { content: 'plain json' } }] }, 200, { 'content-type': 'application/json' }) },
+    ]);
+    const p2 = await w2.Byok.connect('openai', { name: 'OAI2', apiKey: 'sk-s2', baseUrl: 'https://api.x.dev/v1', model: 'gpt-test' });
+    const r2 = await w2.Byok.execute({ model_id: 'o/m', task: 'text-generation', inputs: { prompt: 'x' } },
+      { providerId: p2.id, stream: true, onLine: () => {} });
+    assert.strictEqual(r2.output, 'plain json', 'non-SSE JSON response handled without double billing');
+  });
+
+  await test('C10. per-request timeout: a hung HTTP response cannot stall the run', async () => {
+    const { w } = makeWindow();
+    w.Byok._internal.setPerRequestTimeoutForTests(60);
+    try {
+      stubFetch(w, [
+        { match: /\/models$/, method: 'GET', reply: () => jsonRes({ data: [] }) },
+        { match: /\/chat\/completions$/, method: 'POST', reply: (m, init) => new Promise((_, reject) => {
+          init.signal.addEventListener('abort', () => {
+            const e = new Error('aborted'); e.name = 'AbortError'; reject(e);
+          });
+        }) },
+      ]);
+      const p = await w.Byok.connect('openai', { name: 'OAI', apiKey: 'sk-t2', baseUrl: 'https://api.x.dev/v1', model: 'gpt-test' });
+      await assert.rejects(
+        () => w.Byok.execute({ model_id: 'o/m', task: 'text-generation', inputs: { prompt: 'x' } }, { providerId: p.id }),
+        (e) => e.code === 'byok_timeout' && /per-request timeout/.test(e.message));
+    } finally {
+      w.Byok._internal.setPerRequestTimeoutForTests(30000);
+    }
+  });
+
+  await test('C11. sentence-similarity: two embeddings + cosine similarity', async () => {
+    const { w } = makeWindow();
+    const calls = stubFetch(w, [
+      { match: /\/models$/, method: 'GET', reply: () => jsonRes({ data: [] }) },
+      { match: /\/embeddings$/, method: 'POST', reply: (m, init) => {
+        const input = JSON.parse(init.body).input;
+        // orthogonal-ish vectors so the cosine is deterministic
+        const vec = input === 'first' ? [1, 0, 0, 0] : [0, 1, 0, 0];
+        return jsonRes({ data: [{ embedding: vec }] });
+      } },
+    ]);
+    const p = await w.Byok.connect('openai', { name: 'OAI', apiKey: 'sk-ss', baseUrl: 'https://api.x.dev/v1', model: 'embedder' });
+    const r = await w.Byok.execute({ model_id: 'o/e', task: 'sentence-similarity',
+      inputs: { task_inputs: { text1: 'first', text2: 'second' } } }, { providerId: p.id });
+    assert(r.output.startsWith('Cosine similarity: 0.0000'), `orthogonal vectors → 0: ${r.output}`);
+    assert(r.output.includes('dim=4'));
+    const embedCalls = calls.filter((c) => c.url.endsWith('/embeddings'));
+    assert.strictEqual(embedCalls.length, 2, 'exactly two embedding requests');
+    assert.deepStrictEqual(JSON.parse(embedCalls[0].body).input, 'first');
+    assert.deepStrictEqual(JSON.parse(embedCalls[1].body).input, 'second');
+    // parallel vectors → 1
+    const { w: w2 } = makeWindow();
+    stubFetch(w2, [
+      { match: /\/models$/, method: 'GET', reply: () => jsonRes({ data: [] }) },
+      { match: /\/embeddings$/, method: 'POST', reply: () => jsonRes({ data: [{ embedding: [0.5, 0.5, 0, 0] }] }) },
+    ]);
+    const p2 = await w2.Byok.connect('openai', { name: 'OAI2', apiKey: 'sk-ss2', baseUrl: 'https://api.x.dev/v1', model: 'embedder' });
+    const r2 = await w2.Byok.execute({ model_id: 'o/e', task: 'sentence-similarity',
+      inputs: { task_inputs: { text1: 'a', text2: 'b' } } }, { providerId: p2.id });
+    assert(r2.output.startsWith('Cosine similarity: 1.0000'), `identical vectors → 1: ${r2.output}`);
   });
 
   await test('C4. embeddings: /embeddings payload and parse; malformed → byok_malformed', async () => {

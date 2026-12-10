@@ -59,6 +59,39 @@ class GpuError extends Error {
 const GPU_UNAVAILABLE_RE = /No CUDA GPUs? are available|GPU unavailable|cannot provide a GPU|No GPU device/i;
 const GPU_UNAVAILABLE_MESSAGE = 'GPU unavailable right now. Please try again later.';
 
+// ── Reliability: transient-failure classification and bounded retry ─────────
+// Only infrastructure conditions that have NOT consumed GPU work are retried:
+//   * Space sleeping / restarting (HTTP 502/503 on the first contact)
+//   * network-level failure reaching the Space (504)
+//   * ZeroGPU capacity wait ("No GPU was available after Ns" — the queue
+//     returned without ever allocating a GPU, so nothing was billed)
+// Model errors, worker crashes, malformed responses, quota/billing denials,
+// auth failures and user cancellation are NEVER retried.
+const ZEROGPU_RETRY_ATTEMPTS = Math.max(0, Number(process.env.ZEROGPU_RETRY_ATTEMPTS ?? 2));
+const ZEROGPU_RETRY_BACKOFF_MS = Math.max(0, Number(process.env.ZEROGPU_RETRY_BACKOFF_MS ?? 1000));
+// No SSE bytes for this long (Gradio sends heartbeats every ~15s) means the
+// Space stalled: abort the read instead of hanging forever.
+const ZEROGPU_STREAM_IDLE_MS = Math.max(100, Number(process.env.ZEROGPU_STREAM_IDLE_MS ?? 45000));
+const ZEROGPU_CAPACITY_RE = /No GPU was available after \d|No GPU available after \d/i;
+
+function isTransientGpuError(err) {
+  return Boolean(err && err.transient);
+}
+
+function abortableSleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) return reject(Object.assign(new Error('cancelled'), { name: 'AbortError' }));
+    const t = setTimeout(resolve, ms);
+    if (signal) {
+      const onAbort = () => {
+        clearTimeout(t);
+        reject(Object.assign(new Error('cancelled'), { name: 'AbortError' }));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
 // Opaque Gradio-wrapped worker RuntimeError: the worker died carrying only
 // the bare type name (observed when no GPU is allocated — the real "No CUDA
 // GPUs are available" detail is replaced by the wrapper), e.g.
@@ -371,6 +404,10 @@ class ZeroGPUBackend {
     this.serverHfToken =
       env.HF_TOKEN || env.ZEROGPU_TOKEN || env.HUGGING_FACE_HUB_TOKEN || null;
     this.timeoutMs = Number(env.ZEROGPU_TIMEOUT_MS || 120000);
+    // Reliability config (env defaults, per-instance for tests/embedders)
+    this.retryAttempts = Math.max(0, Number(env.ZEROGPU_RETRY_ATTEMPTS ?? 2));
+    this.retryBackoffMs = Math.max(0, Number(env.ZEROGPU_RETRY_BACKOFF_MS ?? 1000));
+    this.streamIdleMs = Math.max(100, Number(env.ZEROGPU_STREAM_IDLE_MS ?? 45000));
   }
 
   get kind() { return 'zerogpu'; }
@@ -446,23 +483,40 @@ class ZeroGPUBackend {
       signal,
     });
     if (res.status === 404) {
+      // Schema mismatch: the /v2/generate endpoint is absent (old Gradio
+      // version, renamed API, or not a Gradio Space at all).
       throw new GpuError(
-        `ZeroGPU Space endpoint not found at ${url}. The Space may be misconfigured or the /generate API renamed.`,
-        'space_unavailable',
+        `ZeroGPU Space endpoint not found at ${url}. The Space may be misconfigured or the /generate API renamed — redeploy or update the Space.`,
+        'space_api_mismatch',
         502
       );
     }
+    if (res.status === 401 || res.status === 403) {
+      // Hugging Face rejected the configured token (invalid/expired/no access).
+      const detail = await res.text().catch(() => '');
+      throw new GpuError(
+        `Hugging Face rejected the ZeroGPU credentials (HTTP ${res.status}). ` +
+        'Check the HF_TOKEN configured on the server (invalid, expired, or ' +
+        `lacks access to this Space).${detail ? ' Detail: ' + detail.slice(0, 160) : ''}`,
+        'huggingface_auth_required',
+        401
+      );
+    }
     if (res.status === 502 || res.status === 503 || res.status === 429) {
-      // HF Spaces Sleeping/Error state or rate-limited.
+      // HF Spaces Sleeping/Error state or rate-limited — transient: a retry
+      // after a short wait usually reaches a live Space. No GPU work was
+      // started (the POST never returned an event_id), so retrying is safe.
       const detail = await res.text().catch(() => '');
       const sleepMsg = /sleeping|paused|building|loading/i.test(detail);
-      throw new GpuError(
+      const err = new GpuError(
         sleepMsg
-          ? `ZeroGPU Space is unavailable (HTTP ${res.status}). It may be sleeping or building.`
+          ? `ZeroGPU Space is unavailable (HTTP ${res.status}). It may be sleeping or building — retrying may wake it.`
           : `ZeroGPU Space rejected the request (HTTP ${res.status}): ${detail.slice(0, 200)}`,
         'space_unavailable',
         res.status
       );
+      err.transient = true;
+      throw err;
     }
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -507,6 +561,20 @@ class ZeroGPUBackend {
     console.error('[ZeroGPU STREAM] status:', res.status, 'content-type:', streamCtype);
 
     const nodeStream = Readable.fromWeb(res.body);
+    // Inactivity watchdog: if no bytes arrive (the Space froze, heartbeats
+    // stopped), abort the read instead of hanging forever.
+    let lastActivity = Date.now();
+    const pollMs = Math.max(50, Math.min(1000, this.streamIdleMs / 2));
+    const idleTimer = setInterval(() => {
+      if (Date.now() - lastActivity > this.streamIdleMs) {
+        const err = new Error(`ZeroGPU stream stalled (no data for ${Math.round(this.streamIdleMs / 1000)}s)`);
+        err.name = 'AbortError';
+        err.stall = true;
+        nodeStream.destroy(err);
+      }
+    }, pollMs);
+    const clearIdle = () => clearInterval(idleTimer);
+
     let buffer = '';
     let eventType = '';
     let dataBuf = '';
@@ -514,7 +582,9 @@ class ZeroGPUBackend {
     let hadError = false;
     let errMsg = '';
 
-    for await (const chunk of nodeStream) {
+    try {
+    for await (const chunk of nodeStream) {   // may throw on stall (see catch)
+      lastActivity = Date.now();
       buffer += chunk.toString('utf8');
       let idx;
       while ((idx = buffer.indexOf('\n')) >= 0) {
@@ -596,6 +666,20 @@ class ZeroGPUBackend {
       }
     }
 
+    } catch (err) {
+      clearIdle();
+      if (err && err.stall) {
+        // Space froze mid-stream: typed, transient (the queue may succeed on
+        // a fresh attempt — no completed GPU work is re-billed blindly, and
+        // the retry budget below is bounded)
+        const e = new GpuError(
+          `ZeroGPU stream stalled (no data for ${Math.round(this.streamIdleMs / 1000)}s). The worker may have crashed — retrying once may help, or try again later.`,
+          'zerogpu_timeout', 504);
+        e.transient = true;
+        throw e;
+      }
+      throw err;
+    } finally { clearIdle(); }
     if (hadError) {
       // Gradio error frames come in two shapes:
       //   {"error": "...", "title": "ZeroGPU worker error"}
@@ -603,11 +687,22 @@ class ZeroGPUBackend {
       let message = errMsg;
       let code = 'zerogpu_runtime';
       let status = 502;
+      let transientCapacity = false;
       try {
         const parsed = JSON.parse(errMsg);
         if (parsed && typeof parsed === 'object' && parsed.error) message = parsed.error;
-        if (parsed && parsed.title === 'ZeroGPU worker error') code = 'zerogpu_quota';
         if (parsed && parsed.title === 'ZeroGPU queue timeout') code = 'zerogpu_timeout';
+        // A worker crash ("ZeroGPU worker error") is only a QUOTA problem
+        // when the message says so — otherwise it is a runtime crash and
+        // must not be misreported as a billing issue.
+        if (parsed && parsed.title === 'ZeroGPU worker error'
+            && code === 'zerogpu_runtime'
+            && !/quota|runs.?limit|credits|exceed/i.test(String(message))) {
+          code = 'zerogpu_runtime';
+          message = `ZeroGPU worker crashed: ${message}`;
+        } else if (parsed && parsed.title === 'ZeroGPU worker error') {
+          code = 'zerogpu_quota';
+        }
       } catch {
         // already a string
       }
@@ -615,7 +710,10 @@ class ZeroGPUBackend {
       // GPU-availability detection only refines the default code: verdicts the
       // classifier already reached above (quota, timeout, oom, …) are kept.
       if (code === 'zerogpu_runtime' && isGpuUnavailableMessage(message)) code = 'gpu_unavailable';
-      if (/No GPU was available after \d+s/i.test(message)) code = 'zerogpu_timeout';
+      if (/No GPU was available after \d|No GPU available after \d/i.test(message)) {
+        code = 'zerogpu_timeout';
+        transientCapacity = true;   // no GPU was ever allocated: retry is safe
+      }
       if (/Not Found/i.test(message)) code = 'space_unavailable';
       if (/Unrecognized|does not have|model_type|from_pretrained/i.test(message)) code = 'invalid_model_id';
       if (/out of memory/i.test(message)) code = 'gpu_oom';
@@ -632,7 +730,9 @@ class ZeroGPUBackend {
       if (code === 'gpu_unavailable') {
         displayMessage = 'GPU unavailable right now. Please try again later.';
       }
-      throw new GpuError(`ZeroGPU error: ${displayMessage}`, code, status);
+      const err = new GpuError(`ZeroGPU error: ${displayMessage}`, code, status);
+      if (transientCapacity) err.transient = true;
+      throw err;
     }
     if (!resolved) {
       throw new GpuError('ZeroGPU stream closed without a complete frame.', 'malformed_response', 502);
@@ -664,7 +764,9 @@ class ZeroGPUBackend {
     if (onLine) onLine(`↗ ZeroGPU → ${this.spaceId}  model=${modelId} task=${task} max_new_tokens=${max_new_tokens} temp=${temperature} top_p=${top_p}` + (prompt_format && prompt_format !== 'auto' ? ` prompt_format=${prompt_format}` : ''));
 
     // Create the promise and store it for deduplication
-    const runPromise = this._runInternal(prompt, max_new_tokens, signal, modelId, task, authToken, temperature, top_p, gguf_file, revision, onLine, prompt_format, taskInputs);
+    const runPromise = this._runWithRetry(
+      () => this._runInternal(prompt, max_new_tokens, signal, modelId, task, authToken, temperature, top_p, gguf_file, revision, onLine, prompt_format, taskInputs),
+      signal, onLine);
     _inflightRequests.set(dedupKey, runPromise);
 
     try {
@@ -688,8 +790,10 @@ class ZeroGPUBackend {
     } catch (err) {
       if (err.name === 'AbortError') throw new GpuError('ZeroGPU call was cancelled.', 'cancelled', 499);
       if (err.name === 'TypeError') {
-        // fetch() throws TypeError on DNS/network failure.
-        throw new GpuError(`Could not reach ZeroGPU Space ${this.spaceId}: ${err.message}`, 'space_unavailable', 504);
+        // fetch() throws TypeError on DNS/network failure — transient.
+        const e = new GpuError(`Could not reach ZeroGPU Space ${this.spaceId}: ${err.message}`, 'space_unavailable', 504);
+        e.transient = true;
+        throw e;
       }
       throw err;
     }
@@ -699,7 +803,9 @@ class ZeroGPUBackend {
     } catch (err) {
       if (err.name === 'AbortError') throw new GpuError('ZeroGPU stream was cancelled.', 'cancelled', 499);
       if (err.name === 'TypeError') {
-        throw new GpuError(`Lost connection to ZeroGPU stream: ${err.message}`, 'space_unavailable', 504);
+        const e = new GpuError(`Lost connection to ZeroGPU stream: ${err.message}`, 'space_unavailable', 504);
+        e.transient = true;
+        throw e;
       }
       throw err;
     }
@@ -707,6 +813,37 @@ class ZeroGPUBackend {
       output: `=== ZeroGPU output (${modelId}, task=${task}) ===\n${text}`,
       stderr: '',
     };
+  }
+
+  // Bounded retry for TAGGED-TRANSIENT failures only (Space sleeping /
+  // restarting, network blips, ZeroGPU capacity wait). Model errors, worker
+  // crashes, malformed responses, quota/billing denials, auth failures and
+  // user cancellation are never retried. Backoff is bounded (env-tunable)
+  // and every wait honours the caller's cancellation signal.
+  async _runWithRetry(fn, signal, onLine) {
+    const maxRetries = this.retryAttempts;
+    let attempt = 0;
+    for (;;) {
+      try {
+        return await fn();
+      } catch (err) {
+        const transient = isTransientGpuError(err);
+        if (signal && signal.aborted) {
+          // the user cancelled (possibly during the backoff or the failing
+          // call itself): surface cancellation, not the underlying error
+          throw new GpuError('ZeroGPU call was cancelled.', 'cancelled', 499);
+        }
+        if (!transient || attempt >= maxRetries) {
+          throw err;
+        }
+        attempt += 1;
+        const delay = this.retryBackoffMs * Math.pow(2, attempt - 1);
+        if (onLine) {
+          onLine(`⚠ ZeroGPU transient failure (${err.code}) — retry ${attempt}/${maxRetries} in ${Math.round(delay / 100) / 10}s…`, 'yellow');
+        }
+        await abortableSleep(delay, signal);
+      }
+    }
   }
 }
 

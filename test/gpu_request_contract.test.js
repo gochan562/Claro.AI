@@ -103,13 +103,17 @@ async function main() {
   });
 
   // ── 3. failures are never replayed to later callers ──
+  // (non-transient failure: a DNS TypeError would now be retried in-run and
+  // succeed — that path is covered by test/zerogpu_reliability.test.js 2c)
   await test('3. a failed request is evicted immediately — the retry makes a REAL call', async () => {
     let posts = 0;
     const realFetch = global.fetch;
     global.fetch = async (url, init) => {
       if (String(url).endsWith('/gradio_api/call/v2/generate') && init.method === 'POST') {
         posts += 1;
-        if (posts === 1) throw new TypeError('fetch failed: DNS'); // first call fails
+        if (posts === 1) { // first call fails with a NON-retryable auth error
+          return { ok: false, status: 401, headers: { get: () => 'application/json' }, text: async () => JSON.stringify({ message: 'Invalid credentials in Authorization header' }) };
+        }
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify({ event_id: 'evt-retry' }) };
       }
       if (String(url).includes('/gradio_api/call/generate/evt-retry')) {
@@ -119,7 +123,7 @@ async function main() {
     };
     try {
       const b = isolatedBackend();
-      await assert.rejects(() => b.run(REQ({ model_id: 'owner/retry' }), new AbortController().signal), /Could not reach ZeroGPU Space/);
+      await assert.rejects(() => b.run(REQ({ model_id: 'owner/retry' }), new AbortController().signal), /Hugging Face rejected/);
       const r = await b.run(REQ({ model_id: 'owner/retry' }), new AbortController().signal); // same body, fresh attempt
       assert(r.output.includes('recovered'), 'retry gets a fresh, successful result');
       assert.strictEqual(posts, 2, 'the retry must make a real second POST (never replay errors)');

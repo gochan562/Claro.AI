@@ -146,7 +146,7 @@ async function run() {
   assert.strictEqual(err.code, 'zerogpu_quota', 'code should be zerogpu_quota');
   console.log('✓ test 2: ZeroGPU quota error mapped to code=zerogpu_quota');
 
-  // ─── 3. Space unavailable (404 on POST) ├──
+  // ─── 3. Space API mismatch (404 on POST: endpoint renamed / v2 absent) ├──
   setBackendResponses(() => ({ status: 404, text: '404: Not Found' }));
   err = null;
   try {
@@ -155,8 +155,8 @@ async function run() {
       new AbortController().signal
     );
   } catch (e) { err = e; }
-  assert(err && err.code === 'space_unavailable', 'code should be space_unavailable');
-  console.log('✓ test 3: Space unavailable → code=space_unavailable');
+  assert(err && err.code === 'space_api_mismatch', 'code should be space_api_mismatch');
+  console.log('✓ test 3: Space API mismatch (404 on POST) → code=space_api_mismatch');
 
   // ─── 4. Invalid model id (validator level) ├──
   err = null;

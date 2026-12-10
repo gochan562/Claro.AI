@@ -76,6 +76,24 @@ let notebookRegistry = {
       if (data && data.code === 'gpu_unavailable') {
         return [{ text: '⚠️ ZeroGPU: GPU unavailable right now. Please try again later.', color: 'yellow' }];
       }
+      // Actionable next steps per failure class (the raw server detail is
+      // appended where it carries diagnostics, never credentials).
+      const errText = String((data && data.error) || '');
+      switch (data && data.code) {
+        case 'zerogpu_quota':
+        case 'zerogpu_quota_exceeded':
+          return [{ text: '⚠️ ZeroGPU quota/capacity: ' + errText + ' — wait a moment and run again, or pick another provider.', color: 'yellow' }];
+        case 'zerogpu_timeout':
+          return [{ text: '⚠️ ZeroGPU timeout: ' + errText + ' — try a smaller model or run again.', color: 'yellow' }];
+        case 'huggingface_auth_required':
+          return [{ text: '❌ Hugging Face auth: ' + errText, color: 'red' }];
+        case 'space_api_mismatch':
+          return [{ text: '❌ Space API mismatch: ' + errText, color: 'red' }];
+        case 'malformed_response':
+          return [{ text: '❌ ZeroGPU returned a broken response (worker crash?): ' + errText + ' — run again; if it persists, the Space needs attention.', color: 'red' }];
+        default:
+          break;
+      }
       const code = data && data.code ? ` (${data.code})` : '';
       return [{ text: `❌ ZeroGPU${code}: ${(data && data.error) || 'unknown error'}`, color: 'red' }];
     }

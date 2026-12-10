@@ -64,7 +64,10 @@ explicitly (`CATEGORY` map in `test/run-all.js`). Coverage by area:
   cache eviction, abort/cancel), `zerogpu_auth_schema.test.js` (token
   forwarding, quota/schema error classification), `zerogpu_prompt_format.test.js`,
   `zerogpu_terminal.test.js`, `zerogpu_training.test.js` (mock Space speaking
-  the v2 training contract).
+  the v2 training contract), `zerogpu_reliability.test.js` (failure-class
+  regression: transient retry policy, cancellation, worker crashes,
+  malformed SSE, HF auth, API mismatch, stream-stall watchdog, and the
+  frontend error-message table).
 - **BYOK providers (mocked)** — `byok_providers.test.js` (RunPod Serverless
   adapter: /run → /status polling, cancel, timeout, rate limits, malformed
   responses; OpenAI-compatible adapter: chat/embeddings payloads, streaming,
@@ -136,6 +139,9 @@ with an explicit reason when the interpreter lacks the ML stack.
 | `ZEROGPU_SCHEMA_STRICT` | `1` makes the deployed-schema check in `zerogpu_auth_schema.test.js` a hard failure gate | unset (warns) |
 | `ZEROGPU_SPACE` | Space target used by GPU suites | `Gochan562/claro_ai_gpu` (stubbed in tests) |
 | `ZEROGPU_TIMEOUT_MS` | Per-call timeout enforced by `server.js` (`/api/zerogpu-run`) | 120000 |
+| `ZEROGPU_RETRY_ATTEMPTS` | Extra attempts for *tagged-transient* failures only (Space sleeping 503, network 504, capacity wait). Non-transient errors (quota, auth, 404, worker crashes, malformed SSE, invalid requests, cancellation) are never retried | 2 |
+| `ZEROGPU_RETRY_BACKOFF_MS` | Base backoff between retry attempts (doubles each attempt: 1s, 2s, …); every wait honours the caller's abort signal | 1000 |
+| `ZEROGPU_STREAM_IDLE_MS` | SSE inactivity watchdog: a stream with no bytes for this long is destroyed and surfaces as `zerogpu_timeout` ("stalled") instead of hanging forever | 45000 |
 
 No test reads or requires `HF_TOKEN` or any secret. Do not set real tokens in
 CI.

@@ -11,6 +11,7 @@ const { promisify } = require('util');
 
 const app  = express();
 const PORT = process.env.PORT || 5000;
+const HOST = process.env.HOST || '127.0.0.1';
 const execFileAsync = promisify(execFile);
 
 // ── Auth removed ─────────────────────────────────────────────────────────
@@ -19,8 +20,8 @@ const execFileAsync = promisify(execFile);
 // were previously gated behind requireAuth/requireAdmin are intentionally
 // open. NOTE: /api/run-cell and /api/stream-logs forward caller-supplied code
 // to a Modal backend and therefore allow remote code execution by anyone who
-// can reach this server — see the route comments below. Only expose this
-// server to trusted networks (localhost by default).
+// can reach this server — see the route comments below. The server binds
+// loopback only and refuses non-loopback HOST until an auth boundary exists.
 
 // Single anonymous owner id used for training jobs (per-user quota and job
 // ownership collapse to one local user; no account system).
@@ -112,9 +113,42 @@ app.use(cors({
   credentials: true
 }));
 
+// ── Browser origin / CSRF guard ────────────────────────────────────────
+// Browsers attach Origin on cross-origin state-changing requests and
+// Sec-Fetch-Site on every request. Local CLI clients (curl, Node fetch) send
+// neither and stay allowed. Same-origin browser requests pass; cross-site and
+// same-site (cross-origin) browser requests are rejected on every /api route.
+function isAllowedRequestOrigin(req, origin) {
+  const value = String(origin || '').trim().toLowerCase();
+  if (!value || value === 'null') return false;
+  const host = String(req.headers.host || '').trim().toLowerCase();
+  const selfOrigin = `${String(req.protocol || 'http').toLowerCase()}://${host}`;
+  if (host && value === selfOrigin) return true;
+  return allowedOrigins.some((allowed) => {
+    if (!allowed || allowed === '*') return false;
+    return allowed.toLowerCase() === value;
+  });
+}
+
+app.use('/api', (req, res, next) => {
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    return res.status(403).json({ error: 'Cross-site request blocked.', code: 'cross_site_blocked' });
+  }
+  if (req.headers.origin !== undefined && !isAllowedRequestOrigin(req, req.headers.origin)) {
+    return res.status(403).json({ error: 'Origin not allowed.', code: 'origin_not_allowed' });
+  }
+  return next();
+});
+
 // ── Body parsing ───────────────────────────────────────────────────────
 app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true }));
+// No route accepts form posts (urlencoded parser removed). Default to an
+// empty object so handlers validate missing fields instead of crashing.
+app.use((req, res, next) => {
+  if (req.body === undefined) req.body = {};
+  next();
+});
 
 // ── Rate limiting ───────────────────────────────────────────────────────
 const globalLimiter = rateLimit({
@@ -233,14 +267,14 @@ app.get('/api/gpu-config', (req, res) => {
   });
 });
 
-// ── GET /api/stream-logs ─────────────────────────────────────────────────────
+// ── POST /api/stream-logs ────────────────────────────────────────────────────
 // NOTE: This endpoint forwards caller-supplied code to a Modal backend, so
 // anyone who can reach this server can execute code via the configured Modal
 // app. It was previously gated behind admin auth; with login removed it is
 // open. Only expose this server to trusted networks (localhost by default).
-app.get('/api/stream-logs', async (req, res) => {
+app.post('/api/stream-logs', async (req, res) => {
   const { MODAL_STREAM_URL, MODAL_AUTH_SECRET } = process.env;
-  const code = req.query.code || '';
+  const code = String((req.body || {}).code || '');
 
   res.set({
     'Content-Type':      'text/event-stream',
@@ -266,7 +300,7 @@ app.get('/api/stream-logs', async (req, res) => {
   }
 
   const controller = new AbortController();
-  req.on('close', () => controller.abort());
+  res.on('close', () => controller.abort());
 
   try {
     const url = `${MODAL_STREAM_URL}?code=${encodeURIComponent(code)}`;
@@ -329,8 +363,8 @@ app.post('/api/zerogpu-run', strictLimiter, async (req, res) => {
   }
 });
 
-// ── GET /api/zerogpu-stream ──────────────────────────────────────────────────
-app.get('/api/zerogpu-stream', async (req, res) => {
+// ── POST /api/zerogpu-stream ─────────────────────────────────────────────────
+app.post('/api/zerogpu-stream', async (req, res) => {
   res.set({
     'Content-Type':      'text/event-stream',
     'Cache-Control':     'no-cache',
@@ -349,17 +383,14 @@ app.get('/api/zerogpu-stream', async (req, res) => {
     sendLine(`❌ Not on ZeroGPU backend (current provider: ${gpuBackend.kind}).`);
     return sendDone(false);
   }
-  let body;
-  try {
-    const raw = req.query.req || '{}';
-    body = JSON.parse(decodeURIComponent(raw));
-  } catch (err) {
-    sendLine(`❌ Malformed ?req= JSON: ${err.message}`);
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    sendLine('❌ Malformed request body: expected a JSON object.');
     return sendDone(false);
   }
 
   const controller = new AbortController();
-  req.on('close', () => controller.abort());
+  res.on('close', () => controller.abort());
 
   try {
     await gpuBackend.run(body, controller.signal, sendLine);
@@ -386,7 +417,7 @@ app.post('/api/run-cell', strictLimiter, async (req, res) => {
     return res.status(400).json({
       error:
         'ZeroGPU backend only accepts structured { model_id, task, inputs } ' +
-        'requests via POST /api/zerogpu-run (or GET /api/zerogpu-stream). ' +
+        'requests via POST /api/zerogpu-run (or POST /api/zerogpu-stream). ' +
         'Plain notebook-cell Python is not executed on ZeroGPU.',
       code: 'zerogpu_no_python_cells',
     });
@@ -428,7 +459,7 @@ app.post('/api/train/start', strictLimiter, async (req, res) => {
     if (active >= limit) {
       return res.status(429).json({ error: `Concurrent job limit reached (${limit}). Wait for your current job to finish.`, code: 'quota_exceeded' });
     }
-    const config = trainingBackend.validateTrainingRequest(req.body);
+    const config = trainingBackend.validateTrainingRequest(req.body || {});
     const job = trainingBackend.createJob(config, ANON_USER_ID);
     trainingBackend.startJob(job);
     // Best-effort: replace the epochs*100 progress fallback with the real
@@ -517,11 +548,12 @@ app.get('/api/train/list', (req, res) => {
 });
 
 app.post('/api/train/stop', (req, res) => {
-  const job_id = String(req.body.job_id || req.body.jobId || req.query.job_id || '').trim();
-  const diagCaller = req.body._diag_caller || req.headers['x-diag-caller'] || 'unknown';
-  const diagCellId = req.body._diag_cellId || req.body.cellId || 'unknown';
-  const diagUserInitiated = req.body._diag_userInitiated;
-  const diagStack = req.body._diag_stack || '';
+  const body = req.body || {};
+  const job_id = String(body.job_id || body.jobId || req.query.job_id || '').trim();
+  const diagCaller = body._diag_caller || req.headers['x-diag-caller'] || 'unknown';
+  const diagCellId = body._diag_cellId || body.cellId || 'unknown';
+  const diagUserInitiated = body._diag_userInitiated;
+  const diagStack = body._diag_stack || '';
   console.log(`[TRAIN-DIAG] POST /api/train/stop job_id=${job_id} caller=${diagCaller} cellId=${diagCellId} userInitiated=${diagUserInitiated} ts=${new Date().toISOString()} ip=${req.ip} stack=${String(diagStack).slice(0,500)}`);
   if (!job_id) return res.status(400).json({ error: 'job_id is required', code: 'bad_request' });
   const job = trainingBackend.getJob(job_id);
@@ -684,7 +716,7 @@ app.post('/api/train', strictLimiter, async (req, res) => {
     return res.status(500).json({ error: 'MODAL_URL is not configured.' });
   }
 
-  const { modelId, datasetId, epochs, lr } = req.body;
+  const { modelId, datasetId, epochs, lr } = req.body || {};
   if (!modelId || !datasetId) {
     return res.status(400).json({ error: 'modelId and datasetId are required.' });
   }
@@ -873,10 +905,36 @@ app.use((err, req, res, next) => {
   });
 });
 
-if (require.main === module) {
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Claro.AI server listening on port ${PORT}`);
+function isLoopbackHost(host) {
+  const h = String(host || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h === '::1') return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  return !!m && m[1] === '127' && m.slice(1).every((n) => Number(n) <= 255);
+}
+
+function startServer(port = PORT, host = HOST) {
+  if (!isLoopbackHost(host)) {
+    throw new Error(
+      `Refusing to bind non-loopback HOST "${host}": Claro.AI has no authentication layer. ` +
+      'Use 127.0.0.1 (default), localhost or ::1; add an authenticating boundary before exposing it.'
+    );
+  }
+  const server = app.listen(port, host, () => {
+    const addr = server.address();
+    const shown = addr && typeof addr === 'object' && addr.family === 'IPv6' ? `[${host}]` : host;
+    console.log(`Claro.AI server listening on http://${shown}:${addr.port}`);
   });
+  return server;
+}
+
+if (require.main === module) {
+  try {
+    startServer();
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
 }
 module.exports = app;
+module.exports.startServer = startServer;
 

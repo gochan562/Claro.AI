@@ -15,17 +15,30 @@ import types
 import unittest
 from unittest.mock import MagicMock, patch
 
-sys.path.insert(0, os.path.dirname(__file__))
+_SPACE_DIR = os.path.dirname(os.path.abspath(__file__))
+_ROOT_DIR = os.path.dirname(_SPACE_DIR)
+sys.path.insert(0, _SPACE_DIR)
+if _ROOT_DIR not in sys.path:
+    sys.path.append(_ROOT_DIR)
 
 
-def _install_fake_huggingface_hub(files):
+def _install_fake_huggingface_hub(files, config_json=None):
     fake = types.ModuleType("huggingface_hub")
     api = MagicMock()
     api.list_repo_files.return_value = files
     fake.HfApi = lambda: api
+    config_path = None
+    if config_json is not None:
+        import tempfile
+        tmpdir = tempfile.mkdtemp(prefix="claro_fake_hf_")
+        config_path = os.path.join(tmpdir, "config.json")
+        with open(config_path, "w", encoding="utf-8") as f:
+            json.dump(config_json, f)
     def _hf_hub_download(repo, name, *a, **k):
         if name not in files:
             raise FileNotFoundError(name)
+        if name == "config.json" and config_path:
+            return config_path
         return f"/tmp/_hf_{repo}/{name}"
     fake.hf_hub_download = _hf_hub_download
     sys.modules["huggingface_hub"] = fake
@@ -48,6 +61,13 @@ def _install_fake_transformers(config_obj=None):
         cfg = config_obj
     AutoConfig.from_pretrained.return_value = cfg
     fake.AutoConfig = AutoConfig
+
+    class _FakePretrainedConfig:
+        def __init__(self, **kwargs):
+            for key, value in kwargs.items():
+                setattr(self, key, value)
+
+    fake.PretrainedConfig = _FakePretrainedConfig
     # the architecture-resolver imports AutoModel classes lazily through the
     # module's getattr, so the fake module needs those attributes:
     for name in [
@@ -230,52 +250,39 @@ class BackendRoutingTest(unittest.TestCase):
         e = backend.ClaroBackendError("no llama-cpp", code="model_load_error")
         self.assertTrue(str(e).startswith("[CLARO:model_load_error] "))
 
-    def _nanbeige_shaped_config(self, rope_scaling):
-        """Config shape mirroring Nanbeige/Nanbeige4.2-3B's real HF metadata:
-        custom remote code (auto_map), custom architecture, and a config.json
-        whose rope_scaling was null but got normalized by transformers>=5 into
+    def _nanbeige_raw_config(self, rope_scaling):
+        """Raw config.json metadata mirroring Nanbeige/Nanbeige4.2-3B's real
+        repo: custom code (auto_map), custom architecture, and rope_scaling
+        normalized by transformers>=5 into
         {"rope_theta": ..., "rope_type": "default"}."""
-        return types.SimpleNamespace(
-            auto_map={
+        return {
+            "auto_map": {
                 "AutoConfig": "configuration_nanbeige.NanbeigeConfig",
                 "AutoModel": "modeling_nanbeige.NanbeigeModel",
                 "AutoModelForCausalLM": "modeling_nanbeige.NanbeigeForCausalLM",
             },
-            architectures=["NanbeigeForCausalLM"],
-            model_type="nanbeige",
-            is_encoder_decoder=False,
-            processor_class=None,
-            image_processor_type=None,
-            feature_extractor_type=None,
-            rope_scaling=rope_scaling,
-        )
-
-    def _remote_code_auto_config(self, cfg):
-        """AutoConfig that behaves like a custom-code repo: fails without
-        trust_remote_code, succeeds with it (transformers ValueError path)."""
-        def _side_effect(model_id, trust_remote_code=False, **kw):
-            if not trust_remote_code:
-                raise ValueError(
-                    "The repository contains custom code which must be executed "
-                    "to correctly load the model... pass trust_remote_code=True"
-                )
-            return cfg
-        tf = sys.modules["transformers"]
-        tf.AutoConfig.from_pretrained.side_effect = _side_effect
-        return tf
+            "architectures": ["NanbeigeForCausalLM"],
+            "model_type": "nanbeige",
+            "is_encoder_decoder": False,
+            "processor_class": None,
+            "image_processor_type": None,
+            "feature_extractor_type": None,
+            "rope_scaling": rope_scaling,
+        }
 
     def test_remote_code_auto_map_resolves_legacy_rope_restored(self):
         # Regression for Nanbeige4.2-3B: transformers>=5 normalizes
         # rope_scaling null -> {"rope_type": "default"} whose dict shape the
         # repo's custom remote code cannot consume (KeyError: 'type').
-        cfg = self._nanbeige_shaped_config(
+        raw_config = self._nanbeige_raw_config(
             rope_scaling={"rope_theta": 70000000, "rope_type": "default"}
         )
         _install_fake_huggingface_hub(
-            files=["config.json", "model.safetensors", "tokenizer.json"]
+            files=["config.json", "model.safetensors", "tokenizer.json"],
+            config_json=raw_config,
         )
-        _install_fake_transformers(config_obj=cfg)
-        tf = self._remote_code_auto_config(cfg)
+        _install_fake_transformers()
+        tf = sys.modules["transformers"]
         backend = importlib.import_module("backend")
         r = backend.load_model("nanbeige-org/nanbeige-model")
 
@@ -283,28 +290,92 @@ class BackendRoutingTest(unittest.TestCase):
         self.assertEqual(r.loaded_class, "AutoModelForCausalLM")
         call = tf.AutoModelForCausalLM.from_pretrained.call_args
         self.assertTrue(call.kwargs["trust_remote_code"])
-        self.assertIs(call.kwargs["config"], cfg, "from_pretrained must reuse the resolved config")
+        loaded_cfg = call.kwargs["config"]
+        self.assertIsInstance(loaded_cfg, tf.PretrainedConfig)
+        self.assertEqual(loaded_cfg.auto_map["AutoConfig"], "configuration_nanbeige.NanbeigeConfig")
+        # Inspection must read raw config.json; never call AutoConfig with
+        # trust_remote_code=True.
+        self.assertFalse(
+            tf.AutoConfig.from_pretrained.called,
+            "custom-code inspection must not call AutoConfig",
+        )
         # The legacy-expected shape: no rope scaling -> None (repo truth: null)
-        self.assertIsNone(cfg.rope_scaling)
+        self.assertIsNone(loaded_cfg.rope_scaling)
 
     def test_remote_code_real_rope_scaling_aliased_both_directions(self):
         # A remote-code repo that DOES configure rope scaling keeps its dict;
         # legacy "type" and v5 "rope_type" are aliased so either code
         # generation can read whichever spelling it was written against.
-        cfg = self._nanbeige_shaped_config(
+        raw_config = self._nanbeige_raw_config(
             rope_scaling={"rope_type": "linear", "factor": 2.0}
         )
         _install_fake_huggingface_hub(
+            files=["config.json", "model.safetensors", "tokenizer.json"],
+            config_json=raw_config,
+        )
+        _install_fake_transformers()
+        tf = sys.modules["transformers"]
+        backend = importlib.import_module("backend")
+        r = backend.load_model("nanbeige-org/nanbeige-model")
+
+        self.assertEqual(r.loaded_class, "AutoModelForCausalLM")
+        self.assertFalse(tf.AutoConfig.from_pretrained.called)
+        loaded_cfg = tf.AutoModelForCausalLM.from_pretrained.call_args.kwargs["config"]
+        self.assertEqual(loaded_cfg.rope_scaling["type"], "linear")
+        self.assertEqual(loaded_cfg.rope_scaling["rope_type"], "linear")
+        self.assertEqual(loaded_cfg.rope_scaling["factor"], 2.0)
+
+    def test_inspection_never_enables_remote_code(self):
+        # A repo with auto_map must be inspected from raw config.json; any
+        # AutoConfig(trust_remote_code=True) attempt fails the test.
+        raw_config = self._nanbeige_raw_config(rope_scaling=None)
+        _install_fake_huggingface_hub(
+            files=["config.json", "model.safetensors", "tokenizer.json"],
+            config_json=raw_config,
+        )
+        _install_fake_transformers()
+        tf = sys.modules["transformers"]
+
+        def _auto_config(*args, **kwargs):
+            if kwargs.get("trust_remote_code"):
+                raise AssertionError("inspection enabled trust_remote_code")
+            raise ValueError(
+                "The repository contains custom code which must be executed "
+                "to correctly load the model... pass trust_remote_code=True"
+            )
+
+        tf.AutoConfig.from_pretrained.side_effect = _auto_config
+        backend = importlib.import_module("backend")
+        r = backend.load_model("nanbeige-org/nanbeige-model")
+        self.assertEqual(r.loaded_class, "AutoModelForCausalLM")
+        self.assertFalse(tf.AutoConfig.from_pretrained.called)
+        self.assertTrue(
+            tf.AutoModelForCausalLM.from_pretrained.call_args.kwargs["trust_remote_code"]
+        )
+
+    def test_custom_config_without_raw_metadata_fails_gracefully(self):
+        # No raw config.json metadata and built-in AutoConfig refuses custom
+        # code: fail safely instead of retrying with trust_remote_code=True.
+        _install_fake_huggingface_hub(
             files=["config.json", "model.safetensors", "tokenizer.json"]
         )
-        _install_fake_transformers(config_obj=cfg)
-        tf = self._remote_code_auto_config(cfg)
-        backend = importlib.import_module("backend")
-        backend.load_model("nanbeige-org/nanbeige-model")
+        _install_fake_transformers()
+        tf = sys.modules["transformers"]
 
-        self.assertEqual(cfg.rope_scaling["type"], "linear")
-        self.assertEqual(cfg.rope_scaling["rope_type"], "linear")
-        self.assertEqual(cfg.rope_scaling["factor"], 2.0)
+        def _auto_config(model_id, trust_remote_code=False, **kwargs):
+            if trust_remote_code:
+                raise AssertionError("inspection enabled trust_remote_code")
+            raise ValueError(
+                "The repository contains custom code which must be executed "
+                "to correctly load the model... pass trust_remote_code=True"
+            )
+
+        tf.AutoConfig.from_pretrained.side_effect = _auto_config
+        backend = importlib.import_module("backend")
+        with self.assertRaises(backend.ClaroBackendError) as ctx:
+            backend.load_model("nanbeige-org/no-raw-config")
+        self.assertEqual(ctx.exception.code, "model_load_error")
+        self.assertIn("safely", ctx.exception.message)
 
     def test_builtin_config_is_not_rope_normalized(self):
         # Built-in (no custom code) configs must pass through untouched:
@@ -332,6 +403,10 @@ class BackendRoutingTest(unittest.TestCase):
         call = tf.AutoModelForCausalLM.from_pretrained.call_args
         self.assertFalse(call.kwargs["trust_remote_code"])
         self.assertIs(call.kwargs["config"], cfg)
+        tf.AutoConfig.from_pretrained.assert_called_once()
+        self.assertFalse(
+            tf.AutoConfig.from_pretrained.call_args.kwargs.get("trust_remote_code")
+        )
         self.assertEqual(
             cfg.rope_scaling, {"rope_theta": 200000, "rope_type": "default"},
             "built-in configs must not be rewritten",
@@ -341,14 +416,15 @@ class BackendRoutingTest(unittest.TestCase):
         # Never reduce a useful exception to a bare " 'type' " again:
         # message must carry the exception class, and the full traceback must
         # be logged server-side.
-        cfg = self._nanbeige_shaped_config(
+        raw_config = self._nanbeige_raw_config(
             rope_scaling={"rope_theta": 70000000, "rope_type": "default"}
         )
         _install_fake_huggingface_hub(
-            files=["config.json", "model.safetensors", "tokenizer.json"]
+            files=["config.json", "model.safetensors", "tokenizer.json"],
+            config_json=raw_config,
         )
-        _install_fake_transformers(config_obj=cfg)
-        tf = self._remote_code_auto_config(cfg)
+        _install_fake_transformers()
+        tf = sys.modules["transformers"]
         tf.AutoModelForCausalLM.from_pretrained.side_effect = KeyError("type")
 
         backend = importlib.import_module("backend")
@@ -361,6 +437,77 @@ class BackendRoutingTest(unittest.TestCase):
             any("Traceback" in line for line in logs.output),
             "server-side log must contain the full traceback",
         )
+
+    def test_model_inspector_never_executes_remote_config_code(self):
+        raw_config = self._nanbeige_raw_config(rope_scaling=None)
+        _install_fake_huggingface_hub(
+            files=["config.json", "model.safetensors", "tokenizer.json"],
+            config_json=raw_config,
+        )
+        _install_fake_transformers()
+        tf = sys.modules["transformers"]
+        tf.AutoConfig.from_pretrained.side_effect = AssertionError(
+            "inspect() must not call AutoConfig for auto_map repos"
+        )
+        from hf_loader.model_inspector import inspect
+        ctx = inspect("nanbeige-org/nanbeige-model")
+        self.assertEqual(ctx.model_type, "nanbeige")
+        self.assertEqual(ctx.architectures, ["NanbeigeForCausalLM"])
+        self.assertTrue(ctx.auto_map)
+        self.assertTrue(ctx.trust_remote_code)
+        self.assertFalse(tf.AutoConfig.from_pretrained.called)
+
+    def test_model_inspector_builtin_config_uses_trust_remote_code_false(self):
+        cfg = types.SimpleNamespace(
+            auto_map={},
+            architectures=["MistralForCausalLM"],
+            model_type="mistral",
+            is_encoder_decoder=False,
+            processor_class=None,
+            image_processor_type=None,
+            feature_extractor_type=None,
+        )
+        _install_fake_huggingface_hub(files=["config.json", "pytorch_model.bin"])
+        _install_fake_transformers(config_obj=cfg)
+        tf = sys.modules["transformers"]
+        from hf_loader.model_inspector import inspect
+        ctx = inspect("owner/builtin-model")
+        self.assertEqual(ctx.architectures, ["MistralForCausalLM"])
+        self.assertFalse(ctx.trust_remote_code)
+        tf.AutoConfig.from_pretrained.assert_called_once()
+        self.assertFalse(
+            tf.AutoConfig.from_pretrained.call_args.kwargs.get("trust_remote_code")
+        )
+
+    def test_model_inspector_fails_gracefully_without_raw_metadata(self):
+        _install_fake_huggingface_hub(files=["config.json"])
+        _install_fake_transformers()
+        tf = sys.modules["transformers"]
+
+        def _auto_config(model_id, trust_remote_code=False, **kwargs):
+            if trust_remote_code:
+                raise AssertionError("inspect() enabled trust_remote_code")
+            raise ValueError(
+                "The repository contains custom code which must be executed "
+                "to correctly load the model... pass trust_remote_code=True"
+            )
+
+        tf.AutoConfig.from_pretrained.side_effect = _auto_config
+        from hf_loader.model_inspector import inspect
+        with self.assertRaises(RuntimeError) as ctx:
+            inspect("owner/custom-without-raw-config")
+        self.assertIn("remote code was not executed", str(ctx.exception))
+        for call in tf.AutoConfig.from_pretrained.call_args_list:
+            self.assertFalse(call.kwargs.get("trust_remote_code"))
+
+    def test_generated_loader_cell_never_retries_remote_code(self):
+        from hf_loader.notebook_builder import build_loader_cell
+        code = build_loader_cell("owner/some-model")
+        compile(code, "<loader-cell>", "exec")
+        self.assertNotIn(
+            "AutoConfig.from_pretrained(MODEL_ID, trust_remote_code=True)", code
+        )
+        self.assertIn("AutoConfig.from_pretrained(MODEL_ID, trust_remote_code=False)", code)
 
     def test_generate_text_casts_logits_to_fp32_before_sampling(self):
         # Regression: fp16 logits on CUDA produce NaN in softmax, which

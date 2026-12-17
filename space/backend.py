@@ -181,6 +181,25 @@ def _get_config_hash(model_id: str) -> str:
         return ""
 
 
+def _read_raw_config(model_id: str) -> dict:
+    """Read config.json as plain JSON metadata. Never executes repo code."""
+    try:
+        if os.path.isdir(model_id):
+            with open(os.path.join(model_id, "config.json"), "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        pass
+    try:
+        from huggingface_hub import hf_hub_download
+        path = hf_hub_download(model_id, "config.json")
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Duration estimation for @spaces.GPU
 # ──────────────────────────────────────────────────────────────────────────────
@@ -690,30 +709,73 @@ def _load_transformers(model_id, device, dtype) -> LoaderResult:
     except Exception:
         raise ClaroBackendError("Transformers is not installed.", code="model_runtime")
 
-    config_requires_remote_code = False
-    try:
-        config = AutoConfig.from_pretrained(model_id, trust_remote_code=False)
-    except Exception:
+    raw_config = _read_raw_config(model_id)
+    raw_auto_map = (
+        raw_config.get("auto_map")
+        if isinstance(raw_config.get("auto_map"), dict)
+        else {}
+    )
+
+    config = None
+    config_error = None
+    if not raw_auto_map:
         try:
-            config = AutoConfig.from_pretrained(model_id, trust_remote_code=True)
-            config_requires_remote_code = True
-        except Exception as e:
-            logger.error(
-                "AutoConfig failed for %s:\n%s", model_id, traceback.format_exc()
+            config = AutoConfig.from_pretrained(model_id, trust_remote_code=False)
+        except Exception as exc:
+            config_error = exc
+
+    def _config_field(name, default=None):
+        if config is not None and hasattr(config, name):
+            value = getattr(config, name)
+            if value is not None:
+                return value
+        if name in raw_config and raw_config.get(name) is not None:
+            return raw_config.get(name)
+        return default
+
+    auto_map = _config_field("auto_map", {}) or {}
+    if not isinstance(auto_map, dict):
+        auto_map = {}
+    architectures = list(_config_field("architectures", []) or [])
+    model_type = str(_config_field("model_type", "") or "").lower()
+    is_encoder_decoder = bool(_config_field("is_encoder_decoder", False))
+
+    if config is None:
+        if raw_config and (auto_map or architectures or model_type):
+            # Custom-code repo: raw config.json metadata is authoritative.
+            # Build a plain built-in config so inspection never executes
+            # repository Python; loading still resolves the model class with
+            # trust_remote_code when needed.
+            raw_fields = {str(k): v for k, v in raw_config.items()}
+            try:
+                from transformers import PretrainedConfig
+                config = PretrainedConfig(**raw_fields)
+            except Exception:
+                import types as _types
+                config = _types.SimpleNamespace(**raw_fields)
+        else:
+            detail = (
+                f"{type(config_error).__name__}: {config_error}"
+                if config_error is not None
+                else "config.json unavailable"
             )
+            if config_error is not None:
+                logger.error(
+                    "AutoConfig failed for %s: %s: %s",
+                    model_id, type(config_error).__name__, config_error,
+                )
+            else:
+                logger.error(
+                    "AutoConfig failed for %s: config.json unavailable", model_id
+                )
             raise ClaroBackendError(
-                f"Could not read AutoConfig for {model_id} ({type(e).__name__}: {e})",
+                f"Could not read AutoConfig for {model_id} safely ({detail})",
                 code="model_load_error",
             )
 
-    auto_map = getattr(config, "auto_map", {}) or {}
-    architectures = list(getattr(config, "architectures", []) or [])
-    model_type = str(getattr(config, "model_type", "") or "").lower()
-    is_encoder_decoder = bool(getattr(config, "is_encoder_decoder", False))
-
     def _architecture_requires_remote_code():
-        if config_requires_remote_code or not auto_map:
-            return config_requires_remote_code
+        if not auto_map:
+            return False
         transformers = importlib.import_module("transformers")
         selected = next((k for k in auto_map if k.startswith("AutoModelFor")), None)
         targets = []

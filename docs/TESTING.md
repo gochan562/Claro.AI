@@ -81,7 +81,10 @@ explicitly (`CATEGORY` map in `test/run-all.js`). Coverage by area:
   `ml_datasets.test.js`, `ml_hf_ingest.test.js` (hermetic parts),
   `ml_hf_diag_response.test.js`, `ml_split_preview_sample.test.js`,
   `ml_f1_api.test.js`, `ml_dataset_browser.test.js`.
-- **Backend API / storage / security** — `csp.test.js`,
+- **Backend API / storage / security** — `server_security.test.js`
+  (loopback binding, cross-site GET/POST rejection, same-origin + CLI access,
+  POST-only stream routes, no form parser), `model_inspection_security.test.js`
+  (HF model-config inspection never passes `trust_remote_code=True`), `csp.test.js`,
   `storage_manager.test.js`, `storage_manager_frontend.test.js`,
   `artifact_handoff.test.js`, `artifact_rehydrate.test.js`, `catalog.test.js`,
   `labels.test.js`.

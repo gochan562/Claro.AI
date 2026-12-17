@@ -59,16 +59,39 @@ def _loader_cell(model_id: str) -> str:
             except Exception:
                 return []
 
+        def _read_raw_config():
+            # Read config.json as plain JSON metadata; never execute repo code.
+            try:
+                import json
+                from huggingface_hub import hf_hub_download
+                path = hf_hub_download(MODEL_ID, "config.json")
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                return data if isinstance(data, dict) else {{}}
+            except Exception:
+                return {{}}
+
+        def _raw_config_object(data):
+            class _RawConfig:
+                pass
+            cfg = _RawConfig()
+            for key, value in data.items():
+                if isinstance(key, str):
+                    try:
+                        setattr(cfg, key, value)
+                    except Exception:
+                        pass
+            return cfg
+
         _diffusers_repo = False
         _gguf_repo = False
         _gguf_files = _list_gguf_files()
-        _config_requires_remote_code = False
 
         # Format detection runs BEFORE AutoConfig because GGUF repos do not
         # carry a Transformers config and crash there with "Unrecognized model".
         #   Diffusers -> model_index.json   (handled in the except below)
         #   GGUF      -> any *.gguf file     (guarded here, never calls AutoConfig)
-        #   Transformers -> AutoConfig architecture resolver (unchanged)
+        #   Transformers -> AutoConfig architecture resolver (built-in classes)
         if _gguf_files:
             _gguf_repo = True
             config = type(
@@ -82,19 +105,17 @@ def _loader_cell(model_id: str) -> str:
                 }},
             )()
         else:
-            # AutoConfig is the source of truth.  The order below is intentional:
-            # auto_map -> architectures -> model_type -> encoder/decoder structure.
+            # AutoConfig (built-in classes only) is the source of truth.  The
+            # order below is intentional: auto_map -> architectures -> model_type
+            # -> encoder/decoder structure.  Never retry with
+            # trust_remote_code=True: custom-code repos are inspected from raw
+            # config.json metadata instead (no remote Python execution).
             try:
                 config = AutoConfig.from_pretrained(MODEL_ID, trust_remote_code=False)
             except Exception:
-                try:
-                    config = AutoConfig.from_pretrained(MODEL_ID, trust_remote_code=True)
-                    _config_requires_remote_code = True
-                except Exception:
-                    # Pure Diffusers repos may not have a Transformers config at all.
-                    # Check model_index.json only after AutoConfig has failed.
-                    if not _has_diffusers_model_index():
-                        raise
+                # Pure Diffusers repos may not have a Transformers config at all.
+                # Check model_index.json only after built-in AutoConfig failed.
+                if _has_diffusers_model_index():
                     _diffusers_repo = True
                     config = type(
                         "_DiffusersConfig",
@@ -106,13 +127,22 @@ def _loader_cell(model_id: str) -> str:
                             "is_encoder_decoder": False,
                         }},
                     )()
+                else:
+                    _raw_config = _read_raw_config()
+                    if _raw_config and any(
+                        _raw_config.get(k)
+                        for k in ("auto_map", "architectures", "model_type")
+                    ):
+                        config = _raw_config_object(_raw_config)
+                    else:
+                        raise
         auto_map = getattr(config, "auto_map", None) or {{}}
         architectures = list(getattr(config, "architectures", None) or [])
         model_type = str(getattr(config, "model_type", "") or "").lower()
         is_encoder_decoder = bool(getattr(config, "is_encoder_decoder", False))
         def _architecture_requires_remote_code():
-            if _config_requires_remote_code or not auto_map:
-                return _config_requires_remote_code
+            if not auto_map:
+                return False
             transformers = importlib.import_module("transformers")
             selected_key = next(
                 (key for key in auto_map if key.startswith("AutoModelFor")),

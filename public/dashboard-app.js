@@ -4346,7 +4346,7 @@ print(outputs)
       return `\
 # --- Cell 1: Model Loader (runtime fallback) ---
 # The server-side Python generator was unavailable. This fallback still keeps
-# loading independent from the selected task and uses AutoConfig at runtime.
+# loading independent from the selected task and inspects config safely.
 import importlib
 import torch
 from transformers import AutoConfig
@@ -4367,17 +4367,57 @@ def has_diffusers_model_index():
     except Exception:
         return False
 
-try:
-    config = AutoConfig.from_pretrained(MODEL_ID, trust_remote_code=True)
-except Exception:
-    if not has_diffusers_model_index():
-        raise
+def read_raw_config():
+    try:
+        import json
+        from huggingface_hub import hf_hub_download
+        path = hf_hub_download(MODEL_ID, "config.json")
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+def raw_config_object(data):
+    class RawConfig:
+        pass
+    cfg = RawConfig()
+    for key, value in data.items():
+        if isinstance(key, str):
+            try:
+                setattr(cfg, key, value)
+            except Exception:
+                pass
+    return cfg
+
+_diffusers_repo = has_diffusers_model_index()
+if _diffusers_repo:
     class DiffusersConfig:
         auto_map = {}
         architectures = []
         model_type = ""
         is_encoder_decoder = False
     config = DiffusersConfig()
+else:
+    raw_config = read_raw_config()
+    raw_auto_map = (
+        raw_config.get("auto_map")
+        if isinstance(raw_config.get("auto_map"), dict)
+        else {}
+    )
+    if raw_auto_map:
+        # Custom-code repo: raw config.json metadata only; never execute
+        # remote config code to inspect it.
+        config = raw_config_object(raw_config)
+    else:
+        try:
+            config = AutoConfig.from_pretrained(MODEL_ID, trust_remote_code=False)
+        except Exception:
+            if not raw_config or not any(
+                raw_config.get(k) for k in ("auto_map", "architectures", "model_type")
+            ):
+                raise
+            config = raw_config_object(raw_config)
 
 auto_map = getattr(config, "auto_map", None) or {}
 architectures = list(getattr(config, "architectures", None) or [])
@@ -4389,7 +4429,7 @@ model_type = str(getattr(config, "model_type", "") or "").lower()
 tokenizer = None
 processor = None
 feature_extractor = None
-if has_diffusers_model_index():
+if _diffusers_repo:
     from diffusers import DiffusionPipeline
     pipe_kwargs = {"dtype": DTYPE} if DEVICE.type == "cuda" else {}
     pipe = DiffusionPipeline.from_pretrained(MODEL_ID, **pipe_kwargs).to(DEVICE)
@@ -5122,9 +5162,8 @@ function buildTaskAwareInputs(internalTask, fields) {
     }
 
     // Streams a cell's code execution over SSE into the shared GPU terminal.
-    // Falls back to the (still-available) /api/run-cell JSON endpoint for
-    // very long code blocks, since EventSource passes code via query string
-    // and long URLs can get rejected by servers/proxies.
+    // POST (not EventSource) so the code travels in the JSON body, never a
+    // URL. Falls back to the /api/run-cell JSON endpoint for very long code.
     const STREAM_CODE_LENGTH_LIMIT = 6000;
 
     function streamCellToTerminal(code) {
@@ -5146,46 +5185,87 @@ function buildTaskAwareInputs(internalTask, fields) {
 
         const lines = [];
         let sawOutput = false;
-        const url = `/api/stream-logs?code=${encodeURIComponent(code || '')}`;
-        const es  = new EventSource(url);
-        activeStream = es;
+        let settled = false;
+        const controller = new AbortController();
+        const stream = { close: () => controller.abort() };
+        activeStream = stream;
 
         const finish = (ok) => {
-          if (activeStream === es) activeStream = null;
-          es.close();
+          if (settled) return;
+          settled = true;
+          if (activeStream === stream) activeStream = null;
+          controller.abort();
           setGpuState(ok ? 'connected' : 'disconnected');
           resolve({ ok, text: lines.join('\n').trim() });
         };
 
-        es.onmessage = (evt) => {
-          try {
-            const { line } = JSON.parse(evt.data);
-            sawOutput = true;
-            lines.push(line);
-            const isErrLine = /Traceback|Error/.test(line);
-            writeGpuLine(line, isErrLine ? 'red' : undefined);
-          } catch {
-            // ignore malformed frame
+        const handleFrame = (frame) => {
+          let event = 'message';
+          const dataLines = [];
+          for (const rawLine of frame.split(/\r?\n/)) {
+            if (rawLine.startsWith('event:')) event = rawLine.slice(6).trim();
+            else if (rawLine.startsWith('data:')) dataLines.push(rawLine.slice(5).trimStart());
           }
+          if (!dataLines.length) return;
+          const data = JSON.parse(dataLines.join('\n'));
+          if (event === 'done') {
+            let ok = sawOutput;
+            if (data && typeof data === 'object') {
+              ok = data.ok !== false;
+              if (data.message) writeGpuLine(data.message, ok ? 'gray' : 'red');
+            }
+            writeGpuLine(ok ? '✔ Done.' : '✖ Finished with errors.', ok ? 'green' : 'red');
+            finish(ok);
+            return;
+          }
+          const line = data && data.line;
+          sawOutput = true;
+          lines.push(line);
+          const isErrLine = /Traceback|Error/.test(String(line));
+          writeGpuLine(line, isErrLine ? 'red' : undefined);
         };
 
-        es.addEventListener('done', (evt) => {
-          let ok = sawOutput;
-          try {
-            const data = JSON.parse(evt.data);
-            ok = data.ok !== false;
-            if (data.message) writeGpuLine(data.message, ok ? 'gray' : 'red');
-          } catch {
-            // ignore malformed frame
+        fetch('/api/stream-logs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: code || '' }),
+          signal: controller.signal,
+        }).then(async (res) => {
+          if (!res.ok || !res.body) {
+            let msg = `HTTP ${res.status}`;
+            try {
+              const err = await res.json();
+              if (err && err.error) msg = err.error;
+            } catch {}
+            writeGpuLine(`❌ ${msg}`, 'red');
+            finish(false);
+            return;
           }
-          writeGpuLine(ok ? '✔ Done.' : '✖ Finished with errors.', ok ? 'green' : 'red');
-          finish(ok);
-        });
-
-        es.onerror = () => {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let idx;
+            while ((idx = buffer.indexOf('\n\n')) >= 0) {
+              const frame = buffer.slice(0, idx);
+              buffer = buffer.slice(idx + 2);
+              if (!frame.trim()) continue;
+              try { handleFrame(frame); } catch {}
+              if (settled) { try { await reader.cancel(); } catch {} return; }
+            }
+          }
+          if (!settled) {
+            writeGpuLine('❌ Connection to GPU stream lost.', 'red');
+            finish(false);
+          }
+        }).catch((err) => {
+          if (settled || (err && err.name === 'AbortError')) return;
           writeGpuLine('❌ Connection to GPU stream lost.', 'red');
           finish(false);
-        };
+        });
       });
     }
 

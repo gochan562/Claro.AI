@@ -1,6 +1,8 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional
+import json
 import logging
 
 log = logging.getLogger(__name__)
@@ -37,7 +39,25 @@ class ModelContext:
 _REMOTE_MODEL_TYPES = set()  # populated lazily, see below
 
 
+class _RawConfigMetadata:
+    """Read-only attribute view over raw config.json metadata."""
+
+    def __init__(self, data: dict):
+        for key, value in data.items():
+            if isinstance(key, str):
+                try:
+                    setattr(self, key, value)
+                except Exception:
+                    pass
+
+
 def _repo_files(model_id: str) -> set[str]:
+    try:
+        local = Path(model_id)
+        if local.is_dir():
+            return {str(p.relative_to(local)) for p in local.rglob("*") if p.is_file()}
+    except Exception as e:
+        log.debug("Could not list local repo files for %s: %s", model_id, e)
     try:
         from huggingface_hub import HfApi
         return set(HfApi().list_repo_files(model_id))
@@ -46,14 +66,37 @@ def _repo_files(model_id: str) -> set[str]:
         return set()
 
 
+def _read_raw_config(model_id: str) -> dict:
+    """Read config.json as plain JSON metadata. Never executes repo code."""
+    try:
+        local = Path(model_id) / "config.json"
+        if local.is_file():
+            with local.open("r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception as e:
+        log.debug("Could not read local config.json for %s: %s", model_id, e)
+    try:
+        from huggingface_hub import hf_hub_download
+        path = hf_hub_download(model_id, "config.json")
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception as e:
+        log.debug("Could not read raw config.json for %s: %s", model_id, e)
+        return {}
+
+
 def inspect(model_id: str, **config_kwargs) -> ModelContext:
     """
-    Inspect a HF repo in priority order:
+    Inspect a HF repo in priority order without executing repository code:
         1. Diffusers (model_index.json present)            -> short-circuit
-        2. AutoConfig.auto_map                            -> custom code
-        3. AutoConfig.architectures                       -> pattern-match suffix
-        4. AutoConfig.model_type                          -> small fallback map
-        5. AutoConfig.is_encoder_decoder                  -> structural fallback
+        2. raw config.json metadata                        -> custom auto_map
+        3. built-in AutoConfig(trust_remote_code=False)    -> trusted classes
+        4. raw config.json metadata fallback               -> custom architecture
+
+    For repos declaring custom code (auto_map), raw config.json metadata is
+    authoritative; Transformers is not asked to instantiate remote config code.
     """
     try:
         from transformers import AutoConfig
@@ -67,29 +110,84 @@ def inspect(model_id: str, **config_kwargs) -> ModelContext:
     if "model_index.json" in files:
         return ModelContext(model_id=model_id, is_diffusers=True, has_tokenizer=False)
 
-    config = AutoConfig.from_pretrained(
-        model_id, trust_remote_code=True, **config_kwargs
-    )
+    raw = _read_raw_config(model_id)
+    raw_auto_map = raw.get("auto_map") if isinstance(raw.get("auto_map"), dict) else {}
 
+    config = None
+    config_error = None
+    if not raw_auto_map:
+        # No custom config class declared: use trusted built-in config classes
+        # only. Never retry with trust_remote_code=True.
+        try:
+            config = AutoConfig.from_pretrained(
+                model_id, trust_remote_code=False, **config_kwargs
+            )
+        except Exception as exc:
+            config_error = exc
+
+    def field(name, default=None):
+        if config is not None and hasattr(config, name):
+            value = getattr(config, name)
+            if value is not None:
+                return value
+        if name in raw:
+            return raw.get(name, default)
+        return default
+
+    auto_map = field("auto_map", {}) or {}
+    if not isinstance(auto_map, dict):
+        auto_map = {}
+    architectures = list(field("architectures", []) or [])
+    model_type = field("model_type", None)
+    model_type = str(model_type).lower() if model_type else None
+    is_encoder_decoder = bool(field("is_encoder_decoder", False))
+
+    if config is None and raw_auto_map:
+        # Custom-code repo: raw config.json metadata is enough to resolve the
+        # loader. Fail gracefully if the metadata does not identify anything.
+        if not (auto_map or architectures or model_type):
+            raise RuntimeError(
+                f"Could not inspect custom model configuration for {model_id} "
+                "safely (raw config.json has no usable architecture metadata)."
+            )
+        config_obj = _RawConfigMetadata(raw)
+    elif config is not None:
+        config_obj = config
+    elif raw and (auto_map or architectures or model_type):
+        config_obj = _RawConfigMetadata(raw)
+    else:
+        detail = (
+            f"{type(config_error).__name__}: {config_error}"
+            if config_error is not None
+            else "config.json unavailable"
+        )
+        raise RuntimeError(
+            f"Could not inspect model configuration for {model_id} with trusted "
+            f"built-in config classes; remote code was not executed ({detail})."
+        ) from config_error
+
+    metadata = " ".join(
+        str(getattr(config_obj, name, "") or "")
+        for name in ("processor_class", "image_processor_type", "feature_extractor_type")
+    ).lower()
+    names = " ".join(str(a) for a in architectures).lower() + " " + str(model_type or "").lower()
+    haystack = metadata + " " + names
     has_image_processor = (
-        hasattr(config, "image_processor_type")
+        any(marker in haystack for marker in ("vision", "image", "ocr", "document", "llava", "pix2struct"))
         or "preprocessor_config.json" in files
-        or any("image" in a.lower() for a in (getattr(config, "architectures", []) or []))
     )
-    has_feature_extractor = hasattr(config, "feature_extractor_type") or any(
-        "speech" in a.lower() or "audio" in a.lower()
-        for a in (getattr(config, "architectures", []) or [])
+    has_feature_extractor = any(
+        marker in haystack for marker in ("audio", "speech", "whisper")
     )
 
     return ModelContext(
         model_id=model_id,
-        config=config,
+        config=config_obj,
         is_diffusers=False,
-        auto_map=getattr(config, "auto_map", {}) or {},
-        architectures=getattr(config, "architectures", []) or [],
-        model_type=getattr(config, "model_type", None),
-        is_encoder_decoder=getattr(config, "is_encoder_decoder", False),
+        auto_map=auto_map,
+        architectures=architectures,
+        model_type=model_type,
+        is_encoder_decoder=is_encoder_decoder,
         has_image_processor=has_image_processor,
         has_feature_extractor=has_feature_extractor,
     )
-    

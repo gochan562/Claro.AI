@@ -1060,8 +1060,8 @@ let notebookRegistry = {
             <h4>Training preview</h4>
             <div class="train-preview-grid">
               <span class="train-preview-label">Task</span><span class="train-preview-value" id="tr-${cell.id}-pv-task">${preview.task}</span>
-              <span class="train-preview-label">Model</span><span class="train-preview-value" id="tr-${cell.id}-pv-model">${String(preview.model).slice(0,64)}</span>
-              <span class="train-preview-label">Dataset</span><span class="train-preview-value" id="tr-${cell.id}-pv-dataset">${String(preview.dataset).slice(0,64)}</span>
+              <span class="train-preview-label">Model</span><span class="train-preview-value" id="tr-${cell.id}-pv-model">${escHtml(String(preview.model).slice(0,64))}</span>
+              <span class="train-preview-label">Dataset</span><span class="train-preview-value" id="tr-${cell.id}-pv-dataset">${escHtml(String(preview.dataset).slice(0,64))}</span>
               <span class="train-preview-label">Method</span><span class="train-preview-value" id="tr-${cell.id}-pv-method">${preview.method}</span>
               <span class="train-preview-label">Epochs</span><span class="train-preview-value" id="tr-${cell.id}-pv-epochs">${preview.epochs}</span>
               <span class="train-preview-label">Batch size</span><span class="train-preview-value" id="tr-${cell.id}-pv-batch">${preview.batch_size}</span>
@@ -1122,8 +1122,8 @@ let notebookRegistry = {
             <h4>🧪 Test your trained model</h4>
             <div class="test-model-identity" id="tr-${cell.id}-test-identity">
               Using your trained model<br>
-              <strong>${String(t.model_id).slice(0,48)} · ${isLoraEffective ? 'LoRA' : 'Full'}${isLoraEffective ? ' <span style="font-weight:normal;color:#94a3b8;">(Base: '+String(t.model_id).slice(0,32)+')</span>' : ''}</strong><br>
-              <span style="font-size:11px;color:#64748b;">Task: ${t.task_type}</span>
+              <strong>${escapeHtml(String(t.model_id).slice(0,48))} · ${isLoraEffective ? 'LoRA' : 'Full'}${isLoraEffective ? ' <span style="font-weight:normal;color:#94a3b8;">(Base: '+escapeHtml(String(t.model_id).slice(0,32))+')</span>' : ''}</strong><br>
+              <span style="font-size:11px;color:#64748b;">Task: ${escapeHtml(t.task_type)}</span>
             </div>
             <div id="tr-${cell.id}-test-input-area"></div>
             <div style="margin-top:10px; display:flex; gap:8px; align-items:center;">
@@ -1679,18 +1679,17 @@ let notebookRegistry = {
         }
         return { display: String(raw), raw: String(raw) };
       };
-      const escLabel = (v) => String(v).replace(/</g,'&lt;');
       const renderClassificationScores = (pred) => {
         const predR = resolveLabel(pred);
-        let out = `<div class="test-result-main">${escLabel(predR.display)} <span style="font-size:12px;color:#94a3b8;">${(pred.score*100).toFixed(1)}%</span></div>`;
+        let out = `<div class="test-result-main">${escapeHtml(predR.display)} <span style="font-size:12px;color:#94a3b8;">${(pred.score*100).toFixed(1)}%</span></div>`;
         if (predR.display !== predR.raw) {
-          out += `<div style="font-size:11px;color:#64748b;margin-top:4px;">Raw label: ${escLabel(predR.raw)}</div>`;
+          out += `<div style="font-size:11px;color:#64748b;margin-top:4px;">Raw label: ${escapeHtml(predR.raw)}</div>`;
         }
         out += '<div class="test-result-scores">';
         for (const s of data.scores.slice(0,5)) {
           const r = resolveLabel(s);
           const isBest = (s.raw_label ?? s.label) === (pred.raw_label ?? pred.label);
-          out += `<div class="test-score-row ${isBest?'best':''}"><span>${escLabel(r.display)}</span><span>${(s.score*100).toFixed(1)}%</span></div>`;
+          out += `<div class="test-score-row ${isBest?'best':''}"><span>${escapeHtml(r.display)}</span><span>${(s.score*100).toFixed(1)}%</span></div>`;
         }
         out += '</div>';
         return out;
@@ -1704,16 +1703,16 @@ let notebookRegistry = {
         html += '<table class="test-token-table"><tr><th>Token</th><th>Label</th></tr>';
         for (const tok of data.tokens) {
           const cls = tok.label === 'O' ? 'O' : '';
-          html += `<tr><td>${tok.token}</td><td><span class="test-token-tag ${cls}">${tok.label}</span></td></tr>`;
+          html += `<tr><td>${escapeHtml(tok.token)}</td><td><span class="test-token-tag ${cls}">${escapeHtml(tok.label)}</span></td></tr>`;
         }
         html += '</table>';
         if (data.entities && data.entities.length) {
-          html += '<div style="margin-top:8px; font-size:11px; color:#64748b;">Entities: ' + data.entities.map(e=>e.token+':'+e.label).join(', ') + '</div>';
+          html += '<div style="margin-top:8px; font-size:11px; color:#64748b;">Entities: ' + data.entities.map(e => `${escapeHtml(e.token)}:${escapeHtml(e.label)}`).join(', ') + '</div>';
         }
       } else if (task === 'text-generation' || data.output !== undefined) {
-        html += `<div class="test-result-main" style="font-size:13px; font-weight:500; white-space:pre-wrap; background:#0a101f; border:1px solid #1e293b; border-radius:8px; padding:10px;">${String(data.output).replace(/</g,'&lt;')}</div>`;
+        html += `<div class="test-result-main" style="font-size:13px; font-weight:500; white-space:pre-wrap; background:#0a101f; border:1px solid #1e293b; border-radius:8px; padding:10px;">${escapeHtml(data.output)}</div>`;
       } else {
-        html += `<div class="test-result-main" style="font-size:13px; white-space:pre-wrap;">${String(data.output || JSON.stringify(data)).replace(/</g,'&lt;')}</div>`;
+        html += `<div class="test-result-main" style="font-size:13px; white-space:pre-wrap;">${escapeHtml(data.output || JSON.stringify(data))}</div>`;
       }
       el.innerHTML = html;
       el.style.display = '';
@@ -2099,7 +2098,7 @@ let notebookRegistry = {
               const ident = document.getElementById(`tr-${cellId}-test-identity`);
               if (ident) {
                 const eff = getEffectiveMethod(t);
-                ident.innerHTML = `Using your trained model<br><strong>${String(t.model_id).slice(0,48)} \u00b7 ${eff==='lora'?'LoRA':'Full'}${eff==='lora' ? ' <span style="font-weight:normal;color:#94a3b8;">(Base: '+String(t.model_id).slice(0,32)+')</span>' : ''}</strong><br><span style="font-size:11px;color:#64748b;">Task: ${t.task_type}</span>`;
+                ident.innerHTML = `Using your trained model<br><strong>${escapeHtml(String(t.model_id).slice(0,48))} \u00b7 ${eff==='lora'?'LoRA':'Full'}${eff==='lora' ? ' <span style="font-weight:normal;color:#94a3b8;">(Base: '+escapeHtml(String(t.model_id).slice(0,32))+')</span>' : ''}</strong><br><span style="font-size:11px;color:#64748b;">Task: ${escapeHtml(t.task_type)}</span>`;
               }
             }
           } else {
@@ -2122,8 +2121,8 @@ let notebookRegistry = {
       if (errBox) {
         if (t.status === 'failed' && t.error) {
           errBox.style.display = '';
-          const tail = (t.logs || []).slice(-2).join('<br>').slice(0,600);
-          errBox.innerHTML = `❌ training_error: ${String(t.error).slice(0,600)}${t.error === 'training_error' && tail ? '<br><span style="color:#fca5a5;font-size:11px;">' + tail + '</span>' : ''}`;
+          const tail = (t.logs || []).slice(-2).map((line) => escapeHtml(line)).join('<br>').slice(0, 600);
+          errBox.innerHTML = `❌ training_error: ${escapeHtml(t.error)}${String(t.error) === 'training_error' && tail ? '<br><span style="color:#fca5a5;font-size:11px;">' + tail + '</span>' : ''}`;
         } else {
           errBox.style.display = 'none';
           errBox.innerHTML = '';
@@ -2156,7 +2155,7 @@ let notebookRegistry = {
       if (!container) return;
       container.style.display = '';
       const inner = document.getElementById(`tr-${cellId}-complete-inner`);
-      if (inner) inner.innerHTML = `<h4>✅ Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts for ${jobId}...</div>`;
+      if (inner) inner.innerHTML = `<h4>✅ Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts for ${escapeHtml(jobId)}...</div>`;
       else container.innerHTML = `<div class="training-complete"><h4>✅ Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts...</div></div>`;
 
       try {
@@ -2185,29 +2184,29 @@ let notebookRegistry = {
 
         let html = `<div class="training-complete" id="tr-${cellId}-complete-inner">`;
         html += `<h4>✅ Training complete — ${isLora ? 'LoRA' : 'Full'} </h4>`;
-        html += `<div class="training-complete-row"><span>Model</span><strong>${data.base_model_id || cell.training.model_id}</strong></div>`;
+        html += `<div class="training-complete-row"><span>Model</span><strong>${escapeHtml(data.base_model_id || cell.training.model_id)}</strong></div>`;
         html += `<div class="training-complete-row"><span>Method</span><strong>${isLora ? 'LoRA' : 'Full Fine-tuning'}</strong></div>`;
         if (isLora && trainable) {
           html += `<div class="training-complete-row"><span>Trainable</span><strong>${(trainable/1000).toFixed(1)}k / ${(total/1000000).toFixed(2)}M (${pct}%)</strong></div>`;
-          html += `<div class="training-complete-row"><span>Base model</span><strong>${data.base_model_id}</strong></div>`;
-          html += `<div class="training-complete-row"><span>Adapter</span><strong style="font-size:11px;word-break:break-all;">${data.adapter_dir}</strong></div>`;
+          html += `<div class="training-complete-row"><span>Base model</span><strong>${escapeHtml(data.base_model_id)}</strong></div>`;
+          html += `<div class="training-complete-row"><span>Adapter</span><strong style="font-size:11px;word-break:break-all;">${escapeHtml(data.adapter_dir)}</strong></div>`;
           // try to get adapter size
           try {
             const adapterSize = data.files.includes('adapter_model.safetensors') ? 'adapter present' : '';
-            html += `<div class="training-complete-row"><span>Adapter files</span><strong>${filesHtml}</strong></div>`;
+            html += `<div class="training-complete-row"><span>Adapter files</span><strong>${escapeHtml(filesHtml)}</strong></div>`;
           } catch(_) {}
         } else if (!isLora) {
-          html += `<div class="training-complete-row"><span>Trained model</span><strong style="font-size:11px;word-break:break-all;">${data.model_dir}</strong></div>`;
-          html += `<div class="training-complete-row"><span>Model files</span><strong>${filesHtml}</strong></div>`;
+          html += `<div class="training-complete-row"><span>Trained model</span><strong style="font-size:11px;word-break:break-all;">${escapeHtml(data.model_dir)}</strong></div>`;
+          html += `<div class="training-complete-row"><span>Model files</span><strong>${escapeHtml(filesHtml)}</strong></div>`;
         }
         html += `<div class="training-complete-row"><span>Final train loss</span><strong>${finalTrain}</strong></div>`;
         html += `<div class="training-complete-row"><span>Final eval loss</span><strong>${finalEval}</strong></div>`;
-        html += `<button class="training-complete-btn" onclick="useTrainedInInference(${cellId}, '${jobId}')">Use in Inference Cell →</button>`;
+        html += `<button class="training-complete-btn" data-job-id="${escapeHtml(jobId)}" onclick="useTrainedInInference(${cellId}, this.dataset.jobId)">Use in Inference Cell →</button>`;
         html += `</div>`;
         container.innerHTML = html;
         container.style.display = '';
       } catch (err) {
-        container.innerHTML = `<div class="training-complete" style="border-color:#dc2626;background:rgba(239,68,68,0.08);"><h4 style="color:#fecaca;">⚠️ Not inference-ready</h4><div style="font-size:12px;color:#fca5a5;white-space:pre-wrap;">${String(err.message).slice(0,600)}</div></div>`;
+        container.innerHTML = `<div class="training-complete" style="border-color:#dc2626;background:rgba(239,68,68,0.08);"><h4 style="color:#fecaca;">⚠️ Not inference-ready</h4><div style="font-size:12px;color:#fca5a5;white-space:pre-wrap;">${escapeHtml(String(err.message).slice(0,600))}</div></div>`;
         container.style.display = '';
       }
     }
@@ -3548,7 +3547,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         renderModelList();
       } catch (error) {
         if (reset) {
-          modelListDiv.innerHTML = `<p style="color: #f87171;">Failed to load models: ${error.message}. <button class="cell-btn" onclick="loadHFModels(true)">Retry</button></p>`;
+          modelListDiv.innerHTML = `<p style="color: #f87171;">Failed to load models: ${escapeHtml(error.message)}. <button class="cell-btn" onclick="loadHFModels(true)">Retry</button></p>`;
         }
         console.error('HF API error:', error);
       }
@@ -3651,7 +3650,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         storageStats = data;
         renderStorageStats(data);
       } catch (err) {
-        summary.innerHTML = `<p style="color:#f87171;font-size:13px;">Failed to load storage statistics: ${String(err.message)}</p>`;
+        summary.innerHTML = `<p style="color:#f87171;font-size:13px;">Failed to load storage statistics: ${escapeHtml(String(err.message))}</p>`;
       }
     }
 
@@ -3779,7 +3778,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
       } catch (err) {
         // Failed cleanup: error shown, NO success message, stats refreshed so
         // the numbers stay truthful about any partial state.
-        resultEl.innerHTML = `<span style="color:#f87171;">❌ Cleanup failed: ${String(err.message)}</span>`;
+        resultEl.innerHTML = `<span style="color:#f87171;">❌ Cleanup failed: ${escapeHtml(String(err.message))}</span>`;
         await refreshStorageStats().catch(() => {});
       } finally {
         storageBusy = false;
@@ -4650,7 +4649,7 @@ print(f"Loaded {loaded_class} on {DEVICE}")
         dsModels = reset ? batch : [...dsModels, ...batch];
         renderDSList();
       } catch (err) {
-        listDiv.innerHTML = `<p style="color:#f87171;">Failed to load: ${err.message}. <button class="cell-btn" onclick="loadDatasets(true)">Retry</button></p>`;
+        listDiv.innerHTML = `<p style="color:#f87171;">Failed to load: ${escapeHtml(err.message)}. <button class="cell-btn" onclick="loadDatasets(true)">Retry</button></p>`;
         console.error('Datasets API error:', err);
       }
 
@@ -4763,8 +4762,8 @@ print(f"Loaded {loaded_class} on {DEVICE}")
           panel.innerHTML = items.length ? items.map(item => blogCard(item)).join('') : '<div class="hfu-loading">No posts found.</div>';
         }
       } catch (err) {
-        panel.innerHTML = `<div class="hfu-loading" style="color:#f87171;">Failed to load: ${err.message}
-          <br><button class="toolbar-btn" style="margin-top:12px;" onclick="fetchUpdatePanel('${tab}')">Retry</button></div>`;
+        panel.innerHTML = `<div class="hfu-loading" style="color:#f87171;">Failed to load: ${escapeHtml(err.message)}
+          <br><button class="toolbar-btn" style="margin-top:12px;" onclick="fetchUpdatePanel('${escapeHtml(tab)}')">Retry</button></div>`;
         hfuLoaded[tab] = false;
       }
     }
@@ -4774,13 +4773,14 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       const dl    = (m.downloads  || 0).toLocaleString();
       const likes = (m.likes      || 0).toLocaleString();
       const ago   = m.lastModified ? timeAgo(m.lastModified) : '';
-      const url   = `https://huggingface.co/${m.id}`;
+      const id    = String(m.id ?? '');
+      const url   = `https://huggingface.co/${id}`;
       return `<div class="hfu-card">
         <div class="hfu-card-icon">${icon}</div>
         <div class="hfu-card-body">
-          <div class="hfu-card-title"><a href="${url}" target="_blank">${m.id}</a></div>
+          <div class="hfu-card-title"><a href="${escapeHtml(url)}" target="_blank">${escapeHtml(id)}</a></div>
           <div class="hfu-card-meta">
-            <span class="hfu-badge">${task}</span>
+            <span class="hfu-badge">${escapeHtml(task)}</span>
             ⬇️ ${dl} &nbsp;👍 ${likes} ${ago ? `&nbsp;🕒 ${ago}` : ''}
           </div>
         </div>
@@ -4788,23 +4788,25 @@ print(f"Loaded {loaded_class} on {DEVICE}")
     }
 
     function spaceCard(s) {
-      const url  = `https://huggingface.co/spaces/${s.id}`;
-      const ago  = s.lastModified ? timeAgo(s.lastModified) : '';
-      const sdk  = s.sdk || '';
+      const id    = String(s.id ?? '');
+      const url   = `https://huggingface.co/spaces/${id}`;
+      const ago   = s.lastModified ? timeAgo(s.lastModified) : '';
+      const sdk   = s.sdk || '';
       return `<div class="hfu-card" style="flex-direction:column;gap:6px;">
-        <div class="hfu-card-title">🚀 <a href="${url}" target="_blank">${s.id}</a></div>
+        <div class="hfu-card-title">🚀 <a href="${escapeHtml(url)}" target="_blank">${escapeHtml(id)}</a></div>
         <div class="hfu-card-meta">
-          ${sdk ? `<span class="hfu-badge">${sdk}</span>` : ''}
+          ${sdk ? `<span class="hfu-badge">${escapeHtml(sdk)}</span>` : ''}
           👍 ${(s.likes||0).toLocaleString()} ${ago ? `&nbsp;🕒 ${ago}` : ''}
         </div>
       </div>`;
     }
 
     function datasetCard(d) {
-      const url = `https://huggingface.co/datasets/${d.id}`;
-      const ago = d.lastModified ? timeAgo(d.lastModified) : '';
+      const id    = String(d.id ?? '');
+      const url   = `https://huggingface.co/datasets/${id}`;
+      const ago   = d.lastModified ? timeAgo(d.lastModified) : '';
       return `<div class="hfu-card" style="flex-direction:column;gap:6px;">
-        <div class="hfu-card-title">📦 <a href="${url}" target="_blank">${d.id}</a></div>
+        <div class="hfu-card-title">📦 <a href="${escapeHtml(url)}" target="_blank">${escapeHtml(id)}</a></div>
         <div class="hfu-card-meta">
           ⬇️ ${(d.downloads||0).toLocaleString()} &nbsp;👍 ${(d.likes||0).toLocaleString()}
           ${ago ? `&nbsp;🕒 ${ago}` : ''}
@@ -4822,9 +4824,9 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       return `<div class="hfu-card">
         <div class="hfu-card-icon">📰</div>
         <div class="hfu-card-body">
-          <div class="hfu-card-title"><a href="${link}" target="_blank">${title}</a></div>
-          <div class="hfu-card-meta">${date}</div>
-          <div class="hfu-card-desc">${clean}…</div>
+          <div class="hfu-card-title"><a href="${escapeHtml(link)}" target="_blank">${escapeHtml(title)}</a></div>
+          <div class="hfu-card-meta">${escapeHtml(date)}</div>
+          <div class="hfu-card-desc">${escapeHtml(clean)}…</div>
         </div>
       </div>`;
     }

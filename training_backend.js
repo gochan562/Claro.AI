@@ -783,6 +783,41 @@ function _findPythonWithDeps() {
   return process.env.PYTHON_BIN || 'python3';
 }
 
+// ── Terminal lifecycle helpers ─────────────────────────────────────────────
+// Single funnel for every terminal failure. Guarantees end_time, the actual
+// error message, exactly one `done` event, and saved artifacts. Multiple
+// signals can race (stdout marker, close, watchdog, spawn error); the
+// end_time guard makes this idempotent so a second terminal event is never
+// emitted. Success uses _finalizeSuccess for the same single-terminal-event
+// guarantee.
+function _finalizeFailure(job, message, code = 'training_error') {
+  if (job.end_time) return job; // already terminal: never emit a second done
+  const text = String(message || code || 'training_error');
+  console.error(`[TRAIN-DIAG] job failed job=${job.job_id} code=${code} message=${text.slice(0, 300)}`);
+  _log(job, `[TRAIN] training_error: ${text}`);
+  _setStatus(job, 'failed');
+  _updateProgress(job, { gpu_status: 'idle', eta: 0 });
+  // Preserve the actual message. `stopped_by_user` remains a stable sentinel
+  // for user cancellations; all other failures carry the real error text.
+  job.error = code === 'stopped_by_user' ? 'stopped_by_user' : text;
+  job.error_code = code;
+  job.error_message = text;
+  job.end_time = _now();
+  _broadcast(job, 'done', { status: 'failed', error: job.error, message: text, code });
+  _saveArtifacts(job);
+  return job;
+}
+
+function _finalizeSuccess(job, { finalProgress = false } = {}) {
+  if (job.end_time) return job; // already terminal
+  _setStatus(job, 'finished');
+  job.end_time = _now();
+  if (finalProgress) _updateProgress(job, { gpu_status: 'idle', eta: 0, percent: 100 });
+  _broadcast(job, 'done', { status: 'finished' });
+  _saveArtifacts(job);
+  return job;
+}
+
 function _startPythonTraining(job) {
   const cfg = job.config;
   // TEMP-DIAG: proves the LOCAL Python path executed (spawns training_runner.py).
@@ -808,13 +843,7 @@ function _startPythonTraining(job) {
 
   if (!fs.existsSync(runnerPath)) {
     const msg = `training_runner.py not found at ${runnerPath}`;
-    _log(job, `[TRAIN] training_error: ${msg}`);
-    _setStatus(job, 'failed');
-    _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-    job.error = 'training_error';
-    job.end_time = _now();
-    _broadcast(job, 'done', { status: 'failed', error: job.error, message: msg });
-    _saveArtifacts(job);
+    _finalizeFailure(job, msg, 'training_error');
     return;
   }
 
@@ -853,13 +882,7 @@ function _startPythonTraining(job) {
     proc = childProcess.spawn(pythonBin, args, { cwd: __dirname, env: process.env });
   } catch (e) {
     const msg = `Failed to spawn Python (${pythonBin}): ${e.message}`;
-    _log(job, `[TRAIN] training_error: ${msg}`);
-    _setStatus(job, 'failed');
-    _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-    job.error = 'training_error';
-    job.end_time = _now();
-    _broadcast(job, 'done', { status: 'failed', error: job.error, message: msg });
-    _saveArtifacts(job);
+    _finalizeFailure(job, msg, 'training_error');
     return;
   }
   job._pythonProc = proc;
@@ -910,10 +933,13 @@ function _startPythonTraining(job) {
           }
         }
         if (low.includes('training_error')) {
-          // runner reported fatal error
+          // Runner reported a fatal error. Defer terminal finalization to the
+          // close/watchdog so artifacts and the single done event are handled
+          // centrally, but preserve the runner's actual message.
+          const msg = line.replace(/^\[TRAIN\]\s*training_error:\s*/i, '').trim() || 'training_error';
+          job._pendingError = { message: msg, code: 'training_error' };
           _setStatus(job, 'failed');
           _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-          job.error = 'training_error';
         } else if (low.includes('loading')) {
           _setStatus(job, 'loading');
         } else if (low.includes('evaluating')) {
@@ -921,14 +947,8 @@ function _startPythonTraining(job) {
         } else if (low.includes('training') && !low.includes('training_error')) {
           if (job.status === 'loading' || job.status === 'queued') _setStatus(job, 'training');
         } else if (low.includes('finished') && !low.includes('training_error')) {
-          _setStatus(job, 'finished');
-          job.end_time = _now();
-          _broadcast(job, 'done', { status: 'finished' });
-          _saveArtifacts(job);
-        }
-        // training_error with finished should stay failed
-        if (job.status === 'failed') {
-          // ensure error propagation
+          _finalizeSuccess(job);
+          return; // terminal; ignore any trailing buffered lines
         }
       } else {
         _log(job, line);
@@ -946,20 +966,23 @@ function _startPythonTraining(job) {
   });
 
   // watchdog for max time — kill proc if exceeds cfg.max_time_sec
+  const watchdogGraceSec = Number(process.env.TRAIN_WATCHDOG_GRACE_SEC) > 0
+    ? Number(process.env.TRAIN_WATCHDOG_GRACE_SEC) : 30;
+  const watchdogIntervalMs = Number(process.env.TRAIN_WATCHDOG_INTERVAL_MS) > 0
+    ? Number(process.env.TRAIN_WATCHDOG_INTERVAL_MS) : 5000;
   const watchdog = setInterval(() => {
-    if (job._aborted || !job._pythonProc) { clearInterval(watchdog); return; }
+    if (job._aborted || !job._pythonProc || job.end_time) { clearInterval(watchdog); return; }
     const elapsed = (_now() - job.start_time) / 1000;
-    if (elapsed > cfg.max_time_sec + 30) { // 30s grace
-      _log(job, `[TRAIN] training_error: max training time ${cfg.max_time_sec}s exceeded (elapsed ${Math.round(elapsed)}s)`);
-      _setStatus(job, 'failed');
-      _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-      job.error = 'training_error';
-      job.end_time = _now();
-      _broadcast(job, 'done', { status: 'failed', error: job.error, message: 'max_training_time_exceeded' });
+    if (elapsed > cfg.max_time_sec + watchdogGraceSec) {
+      const pending = job._pendingError;
+      const msg = pending
+        ? `Training failed: ${pending.message} (max training time ${cfg.max_time_sec}s exceeded at ${Math.round(elapsed)}s)`
+        : `max training time ${cfg.max_time_sec}s exceeded (elapsed ${Math.round(elapsed)}s)`;
+      _finalizeFailure(job, msg, 'training_error');
       try { job._pythonProc.kill('SIGKILL'); } catch (_) {}
       clearInterval(watchdog);
     }
-  }, 5000);
+  }, watchdogIntervalMs);
 
   proc.on('close', (code, signal) => {
     clearInterval(watchdog);
@@ -969,71 +992,48 @@ function _startPythonTraining(job) {
       if (!job.artifacts_dir) _saveArtifacts(job);
       return;
     }
+    // Terminal already reached (watchdog, spawn error, or success marker):
+    // ensure artifacts and never emit a second done event.
+    if (job.end_time) {
+      if (!job.artifacts_dir) _saveArtifacts(job);
+      return;
+    }
 
-    if (job.status === 'failed' && !job.artifacts_dir) {
-      // already marked failed via training_error in stdout — ensure artifacts saved and GPU idle
-      _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-      _saveArtifacts(job);
+    // Runner reported a fatal error: finalize with its actual message.
+    if (job._pendingError) {
+      _finalizeFailure(job, job._pendingError.message, job._pendingError.code || 'training_error');
       return;
     }
 
     if (code === 0 && job.status === 'finished') {
-      // already finished via [TRAIN] finished marker
+      // already finalized via the [TRAIN] finished marker
       if (!job.artifacts_dir) _saveArtifacts(job);
       return;
     }
     if (code === 0 && job.status !== 'failed') {
       // exited cleanly but no explicit finished marker — check if we have metrics
       if (job.metrics.length > 0) {
-        _setStatus(job, 'finished');
-        job.end_time = _now();
-        _updateProgress(job, { gpu_status: 'idle', eta: 0, percent: 100 });
-        _broadcast(job, 'done', { status: 'finished' });
+        _finalizeSuccess(job, { finalProgress: true });
       } else {
-        // no metrics at all — likely model/dataset error but exit 0
-        const msg = 'Trainer produced no metrics';
-        _log(job, `[TRAIN] training_error: ${msg} (stderr: ${stderrBuf.slice(0,500)})`);
-        _setStatus(job, 'failed');
-        _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-        job.error = 'training_error';
-        job.end_time = _now();
-        _broadcast(job, 'done', { status: 'failed', error: job.error, message: msg });
-      }
-      _saveArtifacts(job);
-    } else if (code !== 0 || signal) {
-      if (job.status !== 'failed' && job.status !== 'finished') {
-        const msg = signal ? `killed by ${signal}` : `exit code ${code}`;
         const tail = stderrBuf.slice(-800).trim();
-        _log(job, `[TRAIN] training_error: Python ${msg} ${tail ? '— ' + tail : ''}`);
-        _setStatus(job, 'failed');
-        _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-        job.error = 'training_error';
-        job.end_time = _now();
-        _broadcast(job, 'done', { status: 'failed', error: job.error, message: msg });
-      } else if (job.status === 'failed') {
-        _updateProgress(job, { gpu_status: 'idle', eta: 0 });
+        _finalizeFailure(job, `Trainer produced no metrics${tail ? ': ' + tail : ''}`, 'training_error');
       }
-      if (!job.artifacts_dir) _saveArtifacts(job);
-    } else {
-      // edge: code 0 but status already failed, ensure artifacts and idle
-      _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-      if (!job.artifacts_dir) _saveArtifacts(job);
+      return;
     }
+    // Non-zero exit or signal (or status failed without a pending marker).
+    const tail = stderrBuf.slice(-800).trim();
+    const msg = signal
+      ? `Python terminated by ${signal}${tail ? ': ' + tail : ''}`
+      : `Python exited with code ${code}${tail ? ': ' + tail : ''}`;
+    _finalizeFailure(job, msg, 'training_error');
   });
 
   proc.on('error', (err) => {
     clearInterval(watchdog);
+    if (job._aborted || job.end_time) return;
     const msg = `Python spawn error: ${err.message}`;
-    _log(job, `[TRAIN] training_error: ${msg}`);
     job._pythonProc = null;
-    if (!job._aborted && job.status !== 'finished') {
-      _setStatus(job, 'failed');
-      _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-      job.error = 'training_error';
-      job.end_time = _now();
-      _broadcast(job, 'done', { status: 'failed', error: job.error, message: msg });
-      _saveArtifacts(job);
-    }
+    _finalizeFailure(job, msg, 'training_error');
   });
 }
 
@@ -1428,16 +1428,21 @@ function _applyRemoteTrainEvent(job, ev) {
     if (ev.line) _log(job, String(ev.line));
     if (ev.status === 'failed') {
       if (job.status !== 'failed') _setStatus(job, 'failed');
-      if (!job.error) job.error = 'training_error';
+      // Remember the actual reason; the stream/catch finalizes once with it.
+      job._pendingError = {
+        message: String(ev.message || ev.error || ev.line || 'remote training failed'),
+        code: 'training_error',
+      };
     } else if (ev.status) {
       _setStatus(job, ev.status);
     }
     return;
   }
   if (ev.type === 'error') {
-    _log(job, `[TRAIN] training_error: ${ev.error || 'remote worker error'}`);
+    const msg = String(ev.error || ev.message || 'remote worker error');
+    _log(job, `[TRAIN] training_error: ${msg}`);
     if (job.status !== 'failed') _setStatus(job, 'failed');
-    job.error = 'training_error';
+    job._pendingError = { message: msg, code: 'training_error' };
     return;
   }
   // 'log' and anything else carrying a line
@@ -1451,7 +1456,8 @@ function _applyRemoteTrainEvent(job, ev) {
     const low = ev.line.toLowerCase();
     if (low.includes('training_error')) {
       if (job.status !== 'failed') _setStatus(job, 'failed');
-      job.error = 'training_error';
+      const msg = String(ev.line).replace(/^\[TRAIN\]\s*training_error:\s*/i, '').trim() || 'training_error';
+      job._pendingError = { message: msg, code: 'training_error' };
     } else if (low.includes('evaluating')) {
       _setStatus(job, 'evaluating');
     } else if (low.includes('loading')) {
@@ -1594,15 +1600,7 @@ function _extractZipBuffer(buf, destDir) {
 
 function _failZeroGpuJob(job, message, code = 'training_error') {
   if (job.end_time) return; // already terminal
-  // TEMP-DIAG: every backend failure finalization gets a server-side trace.
-  console.error(`[TRAIN-DIAG] job failed job=${job.job_id} code=${code} message=${String(message).slice(0, 300)}`);
-  _log(job, `[TRAIN] training_error: ${message}`);
-  _setStatus(job, 'failed');
-  _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-  job.error = code === 'stopped_by_user' ? 'stopped_by_user' : 'training_error';
-  job.end_time = _now();
-  _broadcast(job, 'done', { status: 'failed', error: job.error, message });
-  _saveArtifacts(job);
+  _finalizeFailure(job, message, code);
 }
 
 async function _requestZeroGpuCancel(apiBase, jobId, token) {
@@ -1627,12 +1625,14 @@ function _finishZeroGpuJob(job, manifest, file, sseTrace) {
     _log(job, '[TRAIN] remote worker finished after cancel; results ignored');
     return Promise.resolve();
   }
+  if (job.end_time) return Promise.resolve(); // already finalized (watchdog/cancel/error)
   if (!manifest || manifest.status !== 'finished') {
     // The manifest carried a message (e.g. failed validation / worker error)
-    // — surface it verbatim. Otherwise use the [TRAIN-SSE] trace to answer
-    // WHY: actual error frame? rejected complete payload? or incomplete
-    // stream? Never collapse those distinct cases into one bare label.
-    let msg = manifest && manifest.message;
+    // — surface it verbatim. Prefer an observed remote error, then the
+    // [TRAIN-SSE] trace, so the actual reason is never replaced by a generic
+    // label. Never collapse those distinct cases into one bare label.
+    let msg = (manifest && manifest.message)
+      || (job._pendingError && job._pendingError.message);
     if (!msg) {
       const t = sseTrace && typeof sseTrace === 'object' ? sseTrace : null;
       if (t && t.sawError && t.firstErrorRaw) {
@@ -1680,11 +1680,7 @@ function _finishZeroGpuJob(job, manifest, file, sseTrace) {
       // Manifest schema itself is unchanged.
       job.hub_path = (manifest && manifest.hub_path) || null;
       job.manifest = manifest || null;
-      job.end_time = _now();
-      _setStatus(job, 'finished');
-      _updateProgress(job, { gpu_status: 'idle', eta: 0, percent: 100 });
-      _broadcast(job, 'done', { status: 'finished' });
-      _saveArtifacts(job); // writes metrics.json / job.json / training_logs.txt alongside model files
+      _finalizeSuccess(job, { finalProgress: true });
       // [ARTIFACT-DIAG] items 6-13 after extraction (prints only).
       try {
         console.error(`[ARTIFACT-DIAG] download_url=${adiag.okUrl}`);
@@ -1767,7 +1763,11 @@ function _startZeroGPUTraining(job) {
   job._remote.timeout = setTimeout(() => {
     if (job.end_time || ['finished', 'failed'].includes(job.status)) return;
     try { controller.abort(); } catch (_) {}
-    _failZeroGpuJob(job, `ZeroGPU training timed out after ${Math.round(timeoutMs / 1000)}s (event=${(job._remote && job._remote.eventId) || 'n/a'}). The Space may still be running; results will be ignored.`);
+    const pending = job._pendingError;
+    const msg = pending
+      ? `${pending.message} (ZeroGPU training timed out after ${Math.round(timeoutMs / 1000)}s; event=${(job._remote && job._remote.eventId) || 'n/a'}). The Space may still be running; results will be ignored.`
+      : `ZeroGPU training timed out after ${Math.round(timeoutMs / 1000)}s (event=${(job._remote && job._remote.eventId) || 'n/a'}). The Space may still be running; results will be ignored.`;
+    _failZeroGpuJob(job, msg, 'training_error');
   }, timeoutMs);
   if (job._remote.timeout.unref) job._remote.timeout.unref();
 
@@ -1837,7 +1837,14 @@ function _startZeroGPUTraining(job) {
         _failZeroGpuJob(job, 'cancelled by user', 'stopped_by_user');
         return;
       }
-      _failZeroGpuJob(job, (err && err.message) || String(err), err && err.code);
+      // Prefer an observed remote error when the stream ended generically
+      // (incomplete/malformed); otherwise use the classified stream error.
+      const pending = job._pendingError;
+      const generic = !!(err && (err.code === 'malformed_response' ||
+        /incomplete_stream|without a complete|stream closed/i.test(String(err.message || ''))));
+      const msg = (generic && pending) ? pending.message : ((err && err.message) || String(err));
+      const code = (generic && pending) ? pending.code : (err && err.code) || 'training_error';
+      _failZeroGpuJob(job, msg, code);
     } finally {
       if (job._remote && job._remote.timeout) { clearTimeout(job._remote.timeout); job._remote.timeout = null; }
     }
@@ -1988,13 +1995,7 @@ function startJob(job) {
     // running locally while the UI claims "modal".
     job.progress.gpu_status = 'modal';
     const msg = 'Modal training is not implemented (no remote runner). Set TRAINING_PROVIDER=local or zerogpu.';
-    _log(job, `[TRAIN] training_error: ${msg}`);
-    _setStatus(job, 'failed');
-    _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-    job.error = 'training_error';
-    job.end_time = _now();
-    _broadcast(job, 'done', { status: 'failed', error: job.error, message: msg });
-    _saveArtifacts(job);
+    _finalizeFailure(job, msg, 'training_error');
   } else {
     // Local execution only when explicitly selected.
     job.progress.gpu_status = 'local';
@@ -2056,13 +2057,8 @@ function stopJob(job_id, opts = {}) {
     _log(job, `[TRAIN] stopJob called but no _pythonProc (already exited?) caller=${caller}`);
   }
 
-  _setStatus(job, 'failed');
-  job.error = 'stopped_by_user';
-  job.end_time = _now();
-  _updateProgress(job, { gpu_status: 'idle', eta: 0 });
-  _broadcast(job, 'done', { status: 'failed', error: job.error, message: 'stopped by user' });
+  _finalizeFailure(job, 'stopped by user', 'stopped_by_user');
   _log(job, `[TRAIN] Stopped by user (caller=${caller})`);
-  _saveArtifacts(job);
   return job;
 }
 
@@ -2115,7 +2111,12 @@ function attachSSE(job_id, res) {
       for (const line of job.logs.slice(-20)) {
         res.write(`event: log\ndata: ${JSON.stringify({ line })}\n\n`);
       }
-      res.write(`event: done\ndata: ${JSON.stringify({ status: job.status, error: job.error || null })}\n\n`);
+      res.write(`event: done\ndata: ${JSON.stringify({
+        status: job.status,
+        error: job.error || null,
+        message: job.error_message || job.error || null,
+        code: job.error_code || null,
+      })}\n\n`);
     }
   } catch (_) {}
   res.on('close', () => { job.sseClients.delete(res); });

@@ -277,6 +277,66 @@ async function run() {
     ok('12b. concurrent cleanup requests handled safely (per-category mutex, 409)');
   }
 
+  // ── 13. repo ids containing consecutive hyphens are protected ─────────────
+  {
+    const root = tmpdir();
+    const dirs = makeDirs(root);
+    const activeDir = path.join(dirs.hub, 'models--org--my--model');
+    const activeOwnerDir = path.join(dirs.hub, 'models--my--org--model');
+    const goneDir = path.join(dirs.hub, 'models--org--gone');
+    write(activeDir, 'snapshots/x/model.safetensors', 512);
+    write(activeOwnerDir, 'snapshots/x/model.safetensors', 512);
+    write(goneDir, 'snapshots/y/model.safetensors', 512);
+    assert.strictEqual(sm.hubDirName('org/my--model', 'models'), 'models--org--my--model');
+    assert.strictEqual(sm.hubDirName('my--org/model', 'models'), 'models--my--org--model');
+    const deps = {
+      activeTrainingRepos: () => new Set(['org/my--model', 'my--org/model']),
+      hasActiveIngest: () => false,
+    };
+    const out = await sm.cleanup('models', { dirs, deps });
+    assert(fs.existsSync(activeDir), 'active cache with consecutive hyphens preserved');
+    assert(fs.existsSync(activeOwnerDir), 'active cache with hyphens in owner preserved');
+    assert(!fs.existsSync(goneDir), 'inactive cache removed');
+    assert.strictEqual(out.skipped.length, 2);
+    assert.match(out.skipped[0].reason, /running training job/);
+    const stats = sm.getStorageStats(dirs, deps);
+    assert.strictEqual(stats.categories.models.protected_entries, 2, 'stats count protected entries');
+    ok('13. active repo IDs containing consecutive hyphens are protected');
+  }
+
+  // ── 14. real active training job protects its cache (end-to-end) ─────────
+  {
+    const root = tmpdir();
+    const dirs = makeDirs(root);
+    const activeDir = path.join(dirs.hub, 'models--org--my--model');
+    const goneDir = path.join(dirs.hub, 'models--org--gone');
+    write(activeDir, 'snapshots/x/model.safetensors', 512);
+    write(goneDir, 'snapshots/y/model.safetensors', 512);
+    const tb = require('../training_backend');
+    tb.clearAllJobs();
+    const job = tb.createJob({
+      model_id: 'org/my--model',
+      dataset_id: 'org/ds',
+      task_type: 'text-classification',
+      epochs: 1,
+      batch_size: 8,
+      learning_rate: 0.00002,
+      validation_split: 10,
+      training_method: 'full',
+      max_steps: '',
+      provider: 'local',
+    }, 'storage-test-user');
+    job.status = 'training';
+    // default deps → real activeTrainingRepos(), not a mock
+    const out = await sm.cleanup('models', { dirs });
+    assert(fs.existsSync(activeDir), 'cache used by a real active training job preserved');
+    assert(!fs.existsSync(goneDir), 'inactive cache removed');
+    assert.strictEqual(out.protected_count, 1);
+    assert.strictEqual(out.skipped[0].name, 'models--org--my--model');
+    tb.clearAllJobs();
+    ok('14. cleanup never deletes a cache used by an active training job');
+  }
+
   console.log(`\nAll storage manager tests passed (${passed} checks).`);
 }
 

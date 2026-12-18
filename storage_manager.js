@@ -141,9 +141,14 @@ function hasActiveIngest() {
   }
 }
 
-// repo id ("org/name") → hub directory name ("models--org--name")
+// repo id ("org/name") → hub directory name ("models--org--name");
+// `prefix` is the cache type without separators ("models" / "datasets").
+// HF replaces every '/' in the repo id with '--', so an id that itself
+// contains '--' (e.g. "org/my--model") maps to "models--org--my--model".
+// This mapping is one-way: never invert it by replacing '--' with '/',
+// which would silently corrupt such ids (org/my--model → org/my/model).
 function hubDirName(repoId, prefix) {
-  return `${prefix}--${String(repoId).split('/')[0]}--${String(repoId).split('/')[1]}`;
+  return `${prefix}--${String(repoId).replace(/\//g, '--')}`;
 }
 
 // ── Enumeration of cleanup items (name + absolute path + reason) ────────────
@@ -165,9 +170,14 @@ function _listChildren(dir, filter) {
 function enumerateItems(category, dirs, deps) {
   if (category === 'models') {
     const active = deps.activeTrainingRepos();
+    // Build the protected hub directory names from the active repo ids using
+    // the HF convention (repo id '/' → '--'). Do not reconstruct repo ids by
+    // inverting the directory name: ids containing '--' are ambiguous.
+    const protectedDirs = new Set(
+      [...active].map((repoId) => hubDirName(repoId, 'models'))
+    );
     return _listChildren(dirs.hub, (name) => name.startsWith('models--')).map((it) => {
-      const repoId = it.name.replace(/^models--/, '').replace(/--/g, '/');
-      const isActive = active.has(repoId);
+      const isActive = protectedDirs.has(it.name);
       return { ...it, category, protected: isActive,
                reason: isActive ? 'in use by a running training job' : null };
     });

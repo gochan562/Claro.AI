@@ -170,6 +170,94 @@ def infer_lora_target_modules(model, task_type: str):
         return ["query", "value"]
 
 
+# Task → AutoModel class used when inspection/resolution fails. The same
+# mapping is used to override an auto-detected class when the task needs a
+# different head (e.g. a MaskedLM checkpoint trained for classification).
+TASK_AUTOCLASS_FALLBACK = {
+    'text-generation': 'AutoModelForCausalLM',
+    'text-classification': 'AutoModelForSequenceClassification',
+    'image-classification': 'AutoModelForImageClassification',
+    'token-classification': 'AutoModelForTokenClassification',
+}
+
+
+def resolve_autoclass(model_id, task_type):
+    """Resolve the AutoModel class for `model_id`.
+
+    Returns (autoclass, inspection_error). If inspection or loader resolution
+    fails, the original exception is logged and returned and resolution
+    continues with the task default so training can still choose a class. The
+    error is never swallowed silently: callers (and a later model-load failure)
+    can surface it.
+    """
+    try:
+        from hf_loader.model_inspector import inspect
+        from hf_loader.loader_strategies import resolve_loader
+        ctx = inspect(model_id)
+        plan = resolve_loader(ctx)
+        autoclass = plan.auto_model_class
+        _log(f"resolved autoclass={autoclass} preprocessor={plan.preprocessor_classes} trust_remote_code={plan.trust_remote_code}")
+        # Override if the task requires a different head than auto-detected
+        # (e.g. tiny-random-bert is MaskedLM but we need Classification).
+        expected = TASK_AUTOCLASS_FALLBACK.get(task_type)
+        if expected and expected not in (autoclass or ''):
+            _log(f"overriding autoclass {autoclass} -> {expected} for task {task_type}")
+            autoclass = expected
+        return autoclass, None
+    except Exception as e:
+        # Log the original inspection error; the task default is a fallback,
+        # not a replacement for diagnosing the inspection failure.
+        _log(f"hf_loader resolve failed: {e} — using task fallback")
+        autoclass = TASK_AUTOCLASS_FALLBACK.get(task_type, 'AutoModelForSequenceClassification')
+        _log(f"fallback autoclass={autoclass} (inspection error: {e})")
+        return autoclass, e
+
+
+def load_model(autoclass, model_id, task_type, train_ds, inspection_error=None):
+    """Instantiate the resolved AutoModel class for training.
+
+    Preserves the original num_labels inference and the AutoModel fallback when
+    the resolved class is unavailable. If inspection failed earlier, the
+    original inspection error is appended to a load failure so it is not masked
+    by the subsequent model-loading error.
+    """
+    import transformers
+    ModelClass = getattr(transformers, autoclass, None)
+    if ModelClass is None:
+        from transformers import AutoModel
+        ModelClass = AutoModel
+        _log(f"{autoclass} not found, fallback AutoModel")
+    model_kwargs = {}
+    if task_type in ('text-classification', 'image-classification', 'token-classification'):
+        unique_labels = set()
+        try:
+            if 'labels' in train_ds.column_names:
+                sample = train_ds['labels'][: min(200, len(train_ds))]
+                if sample and isinstance(sample[0], list):
+                    for seq in sample:
+                        unique_labels.update(seq)
+                else:
+                    unique_labels.update(sample)
+            num_labels = len(unique_labels) if unique_labels else 2
+            num_labels = max(2, min(num_labels, 100))
+            model_kwargs['num_labels'] = num_labels
+            _log(f"inferred num_labels={num_labels} unique={sorted(list(unique_labels))[:10]}")
+        except Exception as e:
+            _log(f"num_labels inference failed: {e}")
+            model_kwargs['num_labels'] = 2
+    model_kwargs['trust_remote_code'] = False
+    try:
+        model = ModelClass.from_pretrained(model_id, **model_kwargs)
+    except Exception as e:
+        if inspection_error is not None:
+            raise RuntimeError(
+                f"{e} (earlier inspection error: {inspection_error})"
+            ) from e
+        raise
+    _log(f"model loaded: {model.__class__.__name__} params={sum(p.numel() for p in model.parameters()) if hasattr(model,'parameters') else 'unknown'}")
+    return model
+
+
 def run_training(args):
     _log(f"loading model={args.model_id} dataset={args.dataset_id} task={args.task_type} epochs={args.epochs} batch_size={args.batch_size} lr={args.learning_rate} max_steps={args.max_steps} validation_split={args.validation_split}%")
 
@@ -250,37 +338,7 @@ def run_training(args):
 
     # ── Resolve model class via hf_loader (reuses existing infra) ──
     _log("resolving model class via hf_loader logic")
-    autoclass = None
-    try:
-        from hf_loader.model_inspector import inspect
-        from hf_loader.loader_strategies import resolve_loader
-        ctx = inspect(args.model_id)
-        plan = resolve_loader(ctx)
-        autoclass = plan.auto_model_class
-        _log(f"resolved autoclass={autoclass} preprocessor={plan.preprocessor_classes} trust_remote_code={plan.trust_remote_code}")
-        # Override if task requires different head than auto-detected (e.g. tiny-random-bert is MaskedLM but we need Classification)
-        task_to_class = {
-            'text-generation': 'AutoModelForCausalLM',
-            'text-classification': 'AutoModelForSequenceClassification',
-            'image-classification': 'AutoModelForImageClassification',
-            'token-classification': 'AutoModelForTokenClassification',
-        }
-        expected = task_to_class.get(args.task_type)
-        if expected and expected not in (autoclass or ''):
-            _log(f"overriding autoclass {autoclass} -> {expected} for task {args.task_type}")
-            autoclass = expected
-    except Exception as e:
-        _log(f"hf_loader resolve failed: {e} — using task fallback")
-    except Exception as e:
-        _log(f"hf_loader resolve failed: {e} — using task fallback")
-        fallback = {
-            'text-generation': 'AutoModelForCausalLM',
-            'text-classification': 'AutoModelForSequenceClassification',
-            'image-classification': 'AutoModelForImageClassification',
-            'token-classification': 'AutoModelForTokenClassification',
-        }
-        autoclass = fallback.get(args.task_type, 'AutoModelForSequenceClassification')
-        _log(f"fallback autoclass={autoclass}")
+    autoclass, inspection_error = resolve_autoclass(args.model_id, args.task_type)
 
     # ── Preprocessor — task specific ──
     preprocessor = None
@@ -399,33 +457,7 @@ def run_training(args):
     # ── Model ──
     _log(f"loading model {args.model_id} as {autoclass} (task={args.task_type})")
     try:
-        import transformers
-        ModelClass = getattr(transformers, autoclass, None)
-        if ModelClass is None:
-            from transformers import AutoModel
-            ModelClass = AutoModel
-            _log(f"{autoclass} not found, fallback AutoModel")
-        model_kwargs = {}
-        if args.task_type in ('text-classification', 'image-classification', 'token-classification'):
-            unique_labels = set()
-            try:
-                if 'labels' in train_ds.column_names:
-                    sample = train_ds['labels'][: min(200, len(train_ds))]
-                    if sample and isinstance(sample[0], list):
-                        for seq in sample:
-                            unique_labels.update(seq)
-                    else:
-                        unique_labels.update(sample)
-                num_labels = len(unique_labels) if unique_labels else 2
-                num_labels = max(2, min(num_labels, 100))
-                model_kwargs['num_labels'] = num_labels
-                _log(f"inferred num_labels={num_labels} unique={sorted(list(unique_labels))[:10]}")
-            except Exception as e:
-                _log(f"num_labels inference failed: {e}")
-                model_kwargs['num_labels'] = 2
-        model_kwargs['trust_remote_code'] = False
-        model = ModelClass.from_pretrained(args.model_id, **model_kwargs)
-        _log(f"model loaded: {model.__class__.__name__} params={sum(p.numel() for p in model.parameters()) if hasattr(model,'parameters') else 'unknown'}")
+        model = load_model(autoclass, args.model_id, args.task_type, train_ds, inspection_error)
     except SystemExit:
         raise
     except Exception as e:

@@ -2013,3 +2013,535 @@ select {
 .ml-hf-id {
   min-width: 0;
 }
+
+/* ==========================================================================
+   Refinement — instrument ledger
+   --------------------------------------------------------------------------
+   Keep the workbench's structure, but let the shell and catalog read as one
+   instrument: ledger rows instead of cards, protocol sheets for ML results,
+   and a paper run button against the cool signal blue.
+   ========================================================================== */
+
+/* Sidebar groups */
+.nav-group-label {
+  display: block;
+  padding: 14px 12px 6px;
+  font-size: 9px;
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+.nav-group-label:first-child {
+  padding-top: 2px;
+}
+.sidebar .nav-links {
+  gap: 2px;
+}
+
+/* Notebook list: one ledger, not a card grid */
+.notebook-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+  margin-top: 8px;
+}
+.notebook-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  column-gap: 24px;
+  padding: 14px 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  box-shadow: none;
+  transform: none;
+  cursor: default;
+}
+.notebook-card:hover {
+  background: var(--surface-2);
+  border-color: var(--border-subtle);
+  box-shadow: none;
+  transform: none;
+}
+.notebook-card h3 {
+  grid-column: 1;
+  grid-row: 1;
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+.notebook-card p {
+  grid-column: 1;
+  grid-row: 2;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.notebook-card > div:last-child {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  align-items: center;
+}
+.notebook-card .cell-btn.open {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: transparent;
+}
+.notebook-card .cell-btn.open:hover {
+  background: var(--accent-subtle);
+}
+
+/* Model picker: catalog rows */
+.model-list {
+  gap: 0;
+  max-height: 420px;
+}
+.model-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title action" "meta meta" "tags tags";
+  align-items: center;
+  column-gap: 16px;
+  padding: 14px 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  box-shadow: none;
+  transition: none;
+}
+.model-item:hover {
+  background: var(--surface-2);
+  border-color: var(--border-subtle);
+}
+.model-item h4 {
+  grid-area: title;
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+.model-item > p {
+  grid-area: meta;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.model-item > div {
+  grid-area: tags;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+}
+.select-model-btn {
+  grid-area: action;
+  justify-self: end;
+  margin: 0;
+  padding: 4px 10px;
+  background: transparent;
+  border: 1px solid var(--accent);
+  color: var(--accent-text);
+  border-radius: 4px;
+  font-size: 12px;
+}
+.select-model-btn:hover {
+  background: var(--accent-subtle);
+}
+.model-tag {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+
+/* HF Updates / Discover: catalog rows and filter tabs */
+.hfu-toolbar {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+}
+.hfu-tabs {
+  gap: 4px;
+  margin-bottom: 16px;
+}
+.hfu-tab {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  padding: 8px 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.hfu-tab:hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+.hfu-tab.active {
+  background: transparent;
+  border-bottom-color: var(--accent);
+  color: var(--text-primary);
+}
+.hfu-panel {
+  gap: 0;
+}
+.hfu-card {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  padding: 14px 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  box-shadow: none;
+  transition: none;
+}
+.hfu-card:hover {
+  background: var(--surface-2);
+  border-color: var(--border-subtle);
+}
+.hfu-card--plain {
+  display: block;
+  padding: 14px 0;
+}
+.hfu-card-icon {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 0;
+  flex-shrink: 0;
+  margin-top: 0;
+}
+.hfu-card-icon .lucide {
+  width: 20px;
+  height: 20px;
+  color: var(--accent-text);
+}
+.hfu-card-body {
+  flex: 1;
+  min-width: 0;
+}
+.hfu-card-title {
+  font-size: 14px;
+  color: var(--text-primary);
+  margin: 0 0 4px;
+}
+.hfu-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  margin: 0 0 4px;
+}
+.hfu-card-desc {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.hfu-badge {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+
+#ds-list .model-card {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  padding: 14px 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+}
+#ds-list .model-card:hover {
+  background: var(--surface-2);
+}
+#ds-list .model-card > span:first-child {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  flex-shrink: 0;
+}
+#ds-list .model-card > div:nth-child(2) {
+  min-width: 0;
+}
+
+/* ML cells: protocol sheets and data tables */
+.ml-summary {
+  background: var(--surface-2);
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding: 10px 12px;
+  color: var(--text-secondary);
+}
+.ml-summary strong {
+  color: var(--text-primary);
+}
+.ml-sec {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.ml-sec > strong {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+.ml-sec em {
+  color: var(--text-muted);
+  font-style: normal;
+}
+.ml-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.ml-table th {
+  text-align: left;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.ml-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  vertical-align: top;
+}
+.ml-table tr:last-child td {
+  border-bottom: 0;
+}
+.ml-table td:first-child,
+.ml-table th:first-child {
+  color: var(--text-muted);
+}
+.ml-metrics h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ml-metrics h4 em {
+  color: var(--text-muted);
+  font-style: normal;
+  font-size: 11px;
+}
+.ml-params {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px 16px;
+}
+.ml-hf-results {
+  gap: 0;
+  max-height: 320px;
+}
+.ml-hf-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+}
+.ml-hf-row:last-child {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* Experiments panel: readable run list and detail header */
+.ml-exp-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ml-exp-check {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.ml-exp-main {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+.ml-exp-main strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ml-exp-main small {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ml-exp-main > span {
+  display: block;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.ml-exp-row > .cell-btn {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+}
+.ml-exp-meta {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.ml-exp-status[data-status="completed"] {
+  color: var(--success-text);
+}
+.ml-exp-status[data-status="failed"],
+.ml-exp-status[data-status="error"] {
+  color: var(--danger-text);
+}
+.ml-exp-status[data-status="running"],
+.ml-exp-status[data-status="queued"] {
+  color: var(--warning-text);
+}
+.ml-exp-metric,
+.ml-exp-runtime {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.ml-exp-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ml-exp-title strong {
+  display: block;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+.ml-exp-title small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.ml-exp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+/* Paper primary actions; accent outline for per-cell/secondary runs */
+.notebook-toolbar h2 {
+  font-size: 22px;
+}
+.sidebar-brand-name {
+  font-size: 20px;
+}
+.section h2 {
+  font-size: 22px;
+}
+.modal-header h3 {
+  font-size: 19px;
+}
+.notebook-toolbar h2,
+.notebook-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notebook-meta {
+  align-self: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  margin-left: 2px;
+}
+.notebook-toolbar .toolbar-btn.run-btn,
+.training-btn.primary {
+  background: var(--text-primary);
+  border-color: var(--text-primary);
+  color: var(--canvas);
+}
+.notebook-toolbar .toolbar-btn.run-btn:hover,
+.training-btn.primary:hover {
+  background: var(--surface-3);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+.toolbar-btn.run-btn,
+.cell-btn.run {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+  color: var(--accent-text);
+}
+.toolbar-btn.run-btn:hover,
+.cell-btn.run:hover {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+}
+.cell-type {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  color: var(--text-secondary);
+}
+.cell-type .lucide {
+  color: var(--accent-text);
+}

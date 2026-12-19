@@ -1630,22 +1630,31 @@ function mlRenderExperimentList(exps) {
     list.innerHTML = `<div class="ml-hint">No experiments yet — train a Predictor Cell.</div>`;
     return;
   }
-  list.innerHTML = `<div class="ml-table-wrap"><table class="ml-table"><thead><tr>` +
-    `<th></th><th>experiment</th><th>model</th><th>task</th><th>status</th><th>metric</th><th>runtime</th><th></th></tr></thead><tbody>` +
+  list.innerHTML = `<div class="ml-exp-list">` +
     exps.map((e) => {
       const metric = mlMetricLine(e.task, e.metrics);
       const checked = mlPanelSelected.includes(e.experiment_id) ? ' checked' : '';
-      return `<tr><td><input type="checkbox" data-ml-compare="${mlEsc(e.experiment_id)}"${checked}></td>` +
-        `<td><strong>${mlEsc(e.name || e.experiment_id.slice(0, 12))}</strong><br><small>${mlEsc(e.experiment_id)}</small></td>` +
-        `<td>${mlEsc(e.model_family || '—')}</td><td>${mlEsc(e.task || '')}</td>` +
-        `<td>${mlEsc(e.status || '')}</td><td>${mlEsc(metric)}</td>` +
-        `<td>${e.runtime_sec == null ? '—' : `${e.runtime_sec}s`}</td>` +
-        `<td class="ml-rowbtns"><button class="cell-btn" onclick="mlOpenExperiment('${mlEsc(e.experiment_id)}')">Open</button> ` +
-        `<button class="cell-btn" onclick="mlRerunExperiment('${mlEsc(e.experiment_id)}')">Rerun</button> ` +
-        `<button class="cell-btn" onclick="mlCloneExperiment('${mlEsc(e.experiment_id)}')">Clone</button> ` +
-        `<button class="cell-btn" onclick="mlRenameExperiment('${mlEsc(e.experiment_id)}')">Rename</button> ` +
-        `<button class="cell-btn delete" onclick="mlDeleteExperiment('${mlEsc(e.experiment_id)}')">Delete</button></td></tr>`;
-    }).join('') + `</tbody></table></div>` +
+      const status = mlEsc(e.status || '');
+      const id = mlEsc(e.experiment_id);
+      const name = mlEsc(e.name || e.experiment_id.slice(0, 12));
+      const model = mlEsc(e.model_family || '—');
+      const task = mlEsc(e.task || '—');
+      const runtime = e.runtime_sec == null ? '—' : `${e.runtime_sec}s`;
+      return `<div class="ml-exp-row">
+        <input class="ml-exp-check" type="checkbox" data-ml-compare="${id}" aria-label="Compare ${name}"${checked}>
+        <div class="ml-exp-main">
+          <strong>${name}</strong>
+          <small>${id}</small>
+          <span>${model} · ${task}</span>
+        </div>
+        <button class="cell-btn" onclick="mlOpenExperiment('${id}')">Open</button>
+        <div class="ml-exp-meta">
+          <span class="ml-exp-status" data-status="${status}">${status}</span>
+          <span class="ml-exp-metric">${mlEsc(metric)}</span>
+          <span class="ml-exp-runtime">${runtime}</span>
+        </div>
+      </div>`;
+    }).join('') + `</div>` +
     `<div class="ml-row"><button class="cell-btn run" onclick="mlCompareSelected()">Compare selected</button></div>` +
     `<div id="ml-compare"></div>`;
   list.querySelectorAll('[data-ml-compare]').forEach((box) => {
@@ -1665,10 +1674,24 @@ async function mlOpenExperiment(expId, keep) {
   try {
     const rec = await mlApi(`/api/ml/experiments/${expId}`);
     const cfg = rec.config || {};
-    detail.innerHTML = `<div class="ml-sec"><strong>${mlEsc(rec.name || expId)}</strong> ` +
-      `<em>${mlEsc(rec.status || '')} · ${mlEsc(rec.task || '')} · ${rec.runtime_sec == null ? '—' : `${rec.runtime_sec}s`}</em>` +
+    const name = mlEsc(rec.name || expId);
+    const status = mlEsc(rec.status || '');
+    const task = mlEsc(rec.task || '');
+    const runtime = rec.runtime_sec == null ? '—' : `${rec.runtime_sec}s`;
+    detail.innerHTML = `<div class="ml-exp-detail-head">
+        <div class="ml-exp-title">
+          <strong>${name}</strong>
+          <small>${mlEsc(expId)} · ${status} · ${task} · ${runtime}</small>
+        </div>
+        <div class="ml-exp-actions">
+          <button class="cell-btn" onclick="mlRerunExperiment('${mlEsc(expId)}')">Rerun</button>
+          <button class="cell-btn" onclick="mlCloneExperiment('${mlEsc(expId)}')">Clone</button>
+          <button class="cell-btn" onclick="mlRenameExperiment('${mlEsc(expId)}')">Rename</button>
+          <button class="cell-btn delete" onclick="mlDeleteExperiment('${mlEsc(expId)}')">Delete</button>
+        </div>
+      </div>` +
       (rec.error ? `<div class="ml-error">${mlEsc(rec.error)}</div>` : '') +
-      `<div class="ml-table-wrap"><table class="ml-table"><tbody>` +
+      `<div class="ml-sec"><strong>Configuration</strong><div class="ml-table-wrap"><table class="ml-table"><tbody>` +
       `<tr><td>dataset</td><td>${mlEsc(cfg.workspace_id || '')}</td></tr>` +
       `<tr><td>target</td><td>${mlEsc(cfg.target_column || '')}</td></tr>` +
       `<tr><td>features</td><td>${mlEsc((cfg.feature_columns || ['(all non-target)']).join(', '))}</td></tr>` +

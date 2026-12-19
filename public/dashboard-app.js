@@ -513,7 +513,8 @@ let notebookRegistry = {
             <div class="card notebook-card" ondblclick="setActiveNotebook('${nb.id}')">
               <h3>${nb.name}</h3>
               <p>${nb.cells.length} cells • Updated ${new Date(nb.updatedAt).toLocaleDateString()}</p>
-              <div style="margin-top: 10px; display: flex; gap: 8px;">
+              <div class="notebook-card-actions">
+                <button class="cell-btn open" onclick="event.stopPropagation(); setActiveNotebook('${nb.id}')">Open</button>
                 <button class="cell-btn" onclick="event.stopPropagation(); renameNotebook('${nb.id}')">Rename</button>
                 <button class="cell-btn delete" onclick="event.stopPropagation(); deleteNotebook('${nb.id}')">Delete</button>
               </div>
@@ -534,7 +535,8 @@ let notebookRegistry = {
       const toolbar = document.querySelector('.notebook-toolbar');
       toolbar.innerHTML = `
         <button class="toolbar-btn" onclick="backToList()"><i data-lucide="arrow-left"></i> Back</button>
-        <h2 style="flex: 1; margin: 0;"><i data-lucide="book-open"></i> ${notebook.name}</h2>
+        <h2 style="flex: 1; margin: 0;" title="${escapeHtml(notebook.name)}"><i data-lucide="book-open"></i> ${notebook.name}</h2>
+        <span class="notebook-meta">${notebook.cells.length === 1 ? '1 cell' : `${notebook.cells.length} cells`}</span>
         <div class="add-cell-dropdown" id="add-cell-dropdown-edit">
           <button class="toolbar-btn" onclick="toggleAddCellMenu('edit')"><i data-lucide="plus"></i> Add Cell</button>
           <div class="add-cell-menu" id="add-cell-menu-edit">
@@ -4648,7 +4650,7 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       const ago   = d.lastModified ? timeAgo(d.lastModified) : '';
       const url   = `https://huggingface.co/datasets/${d.id}`;
       const tags  = (d.tags || []).slice(0, 3).map(t => `<span class="hfu-badge">${t}</span>`).join(' ');
-      return `<div class="model-card" style="display:flex;gap:14px;align-items:flex-start;">
+      return `<div class="model-card">
         <span style="display:inline-flex;width:1.6rem;height:1.6rem;align-items:center;justify-content:center;flex-shrink:0;"><i data-lucide="database"></i></span>
         <div style="flex:1;min-width:0;">
           <div style="font-weight:600;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
@@ -4761,7 +4763,7 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       const url   = `https://huggingface.co/spaces/${id}`;
       const ago   = s.lastModified ? timeAgo(s.lastModified) : '';
       const sdk   = s.sdk || '';
-      return `<div class="hfu-card" style="flex-direction:column;gap:6px;">
+      return `<div class="hfu-card hfu-card--plain">
         <div class="hfu-card-title"><i data-lucide="rocket"></i> <a href="${escapeHtml(url)}" target="_blank">${escapeHtml(id)}</a></div>
         <div class="hfu-card-meta">
           ${sdk ? `<span class="hfu-badge">${escapeHtml(sdk)}</span>` : ''}
@@ -4774,7 +4776,7 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       const id    = String(d.id ?? '');
       const url   = `https://huggingface.co/datasets/${id}`;
       const ago   = d.lastModified ? timeAgo(d.lastModified) : '';
-      return `<div class="hfu-card" style="flex-direction:column;gap:6px;">
+      return `<div class="hfu-card hfu-card--plain">
         <div class="hfu-card-title"><i data-lucide="package"></i> <a href="${escapeHtml(url)}" target="_blank">${escapeHtml(id)}</a></div>
         <div class="hfu-card-meta">
           <i data-lucide="download"></i> ${(d.downloads||0).toLocaleString()} &nbsp;<i data-lucide="thumbs-up"></i> ${(d.likes||0).toLocaleString()}

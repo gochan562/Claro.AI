@@ -880,6 +880,16 @@ app.delete('/api/ml/experiments/:id', async (req, res) => {
   } catch (err) { return _mlErr(res, err); }
 });
 
+// Explicit, policy-gated retention. Deletes only old finished/failed
+// experiments when ML_EXPERIMENT_RETENTION_DAYS is configured; never active
+// experiments or ml_workspaces user data. dry_run=1 reports without deleting.
+app.post('/api/ml/experiments/retention', strictLimiter, (req, res) => {
+  try {
+    const dryRun = req.query.dry_run === '1' || (req.body && req.body.dry_run === true);
+    return res.json(mlBackend.pruneExperiments({ dryRun }));
+  } catch (err) { return _mlErr(res, err); }
+});
+
 app.post('/api/ml/predict', strictLimiter, async (req, res) => {
   try {
     const input = mlBackend.validatePredictRequest(req.body);

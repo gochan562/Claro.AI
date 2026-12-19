@@ -30,6 +30,16 @@ const ML_MAX_CV_FOLDS = parseInt(process.env.ML_MAX_CV_FOLDS || '10', 10);
 const ML_MAX_SEARCH_TRIALS = parseInt(process.env.ML_MAX_SEARCH_TRIALS || '30', 10);
 const ML_MAX_PREDICT_ROWS = parseInt(process.env.ML_MAX_PREDICT_ROWS || '5000', 10);
 const ML_MAX_ARTIFACT_BYTES = parseInt(process.env.ML_MAX_ARTIFACT_BYTES || String(200 * 1024 * 1024), 10);
+// Concurrent long-running experiment jobs (train/rerun). Single-user default:
+// one training process at a time. Raise via env if the host has capacity; 0/negative
+// clamp to 1. Predictions are short-lived execFile calls and are not held here.
+const ML_MAX_CONCURRENT_EXPERIMENTS = Math.max(1, parseInt(process.env.ML_MAX_CONCURRENT_EXPERIMENTS || '1', 10) || 1);
+// Opt-in retention (days) for finished/failed experiments. 0 (default) = disabled:
+// no automatic deletion. Deletion only happens via an explicit retention request.
+const ML_EXPERIMENT_RETENTION_DAYS = (() => {
+  const raw = parseFloat(process.env.ML_EXPERIMENT_RETENTION_DAYS || '0');
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+})();
 
 const CLASSIFICATION_MODELS = ['LogisticRegression', 'DecisionTreeClassifier',
   'RandomForestClassifier', 'GradientBoostingClassifier', 'HistGradientBoostingClassifier',
@@ -44,6 +54,7 @@ const SEARCH_METHODS = ['none', 'grid', 'random'];
 
 // ── Job / experiment store (in-memory; durable copy in experiment.json) ──
 const experiments = new Map(); // exp_id -> record
+const activeExperimentRuns = new Set(); // slots held by live training processes
 
 function _now() { return Date.now(); }
 function _genWsId() { return 'mlw_' + crypto.randomBytes(6).toString('hex'); }
@@ -843,97 +854,134 @@ function _updateRecord(exp_id, patch) {
 
 function runExperiment(config, opts) {
   opts = opts || {};
-  const rec = createExperimentRecord(config, {
-    parent_id: opts.parent_id || null,
-    rerun_of: opts.rerun_of || null,
-  });
-  const dir = _expDir(rec.experiment_id);
-  const cfgPath = path.join(dir, 'config.json');
-  const fullConfig = {
-    ...config,
-    experiment_id: rec.experiment_id,
-    workspace_base: path.join(__dirname),
-    limits: {
-      max_trials: ML_MAX_SEARCH_TRIALS,
-      max_time_sec: ML_MAX_TRAIN_TIME_SEC,
-    },
+  if (activeExperimentRuns.size >= ML_MAX_CONCURRENT_EXPERIMENTS) {
+    throw _err(
+      `Too many concurrent experiments (${activeExperimentRuns.size}/${ML_MAX_CONCURRENT_EXPERIMENTS}). ` +
+      `Wait for the current run to finish or raise ML_MAX_CONCURRENT_EXPERIMENTS.`,
+      'experiment_limit_reached', 429);
+  }
+  const slot = {};
+  activeExperimentRuns.add(slot);
+  let released = false;
+  const releaseSlot = () => {
+    if (released) return;
+    released = true;
+    activeExperimentRuns.delete(slot);
   };
-  fs.writeFileSync(cfgPath, JSON.stringify(fullConfig, null, 2));
-  _updateRecord(rec.experiment_id, { status: 'running' });
 
-  const timeoutMs = (ML_MAX_TRAIN_TIME_SEC + 60) * 1000;
-  const proc = childProcess.spawn(_pythonBin(),
-    ['ml/experiment_runner.py', 'run', '--workdir', dir, '--config', cfgPath],
-    { cwd: __dirname, env: process.env });
-  rec._proc = proc;
-  let lineBuf = '';
-  let fullOut = '';
-  let lastProgress = '';
+  let rec = null;
+  try {
+    rec = createExperimentRecord(config, {
+      parent_id: opts.parent_id || null,
+      rerun_of: opts.rerun_of || null,
+    });
+    const dir = _expDir(rec.experiment_id);
+    const cfgPath = path.join(dir, 'config.json');
+    const fullConfig = {
+      ...config,
+      experiment_id: rec.experiment_id,
+      workspace_base: path.join(__dirname),
+      limits: {
+        max_trials: ML_MAX_SEARCH_TRIALS,
+        max_time_sec: ML_MAX_TRAIN_TIME_SEC,
+      },
+    };
+    fs.writeFileSync(cfgPath, JSON.stringify(fullConfig, null, 2));
+    _updateRecord(rec.experiment_id, { status: 'running' });
 
-  const timer = setTimeout(() => {
-    try { proc.kill('SIGKILL'); } catch (_) {}
-    if (!experiments.get(rec.experiment_id) || experiments.get(rec.experiment_id).status === 'running') {
-      _updateRecord(rec.experiment_id, {
-        status: 'failed', error: `Training exceeded the ${ML_MAX_TRAIN_TIME_SEC}s limit.`,
-      });
-    }
-  }, timeoutMs);
-  if (timer.unref) timer.unref();
+    const timeoutMs = (ML_MAX_TRAIN_TIME_SEC + 60) * 1000;
+    const proc = childProcess.spawn(_pythonBin(),
+      ['ml/experiment_runner.py', 'run', '--workdir', dir, '--config', cfgPath],
+      { cwd: __dirname, env: process.env });
+    rec._proc = proc;
 
-  proc.stdout.on('data', (chunk) => {
-    const text = chunk.toString('utf8');
-    fullOut += text;
-    if (fullOut.length > 2 * 1024 * 1024) fullOut = fullOut.slice(-2 * 1024 * 1024);
-    lineBuf += text;
-    if (lineBuf.length > 512 * 1024) lineBuf = lineBuf.slice(-512 * 1024);
-    const lines = lineBuf.split('\n');
-    lineBuf = lines.pop();
-    for (const line of lines) {
-      const t = line.trim();
-      if (!t.startsWith('{')) continue;
-      try {
-        const msg = JSON.parse(t);
-        if (msg && msg.type === 'progress' && msg.message) lastProgress = String(msg.message);
-      } catch (_) {}
-    }
-    const cur = experiments.get(rec.experiment_id);
-    if (cur && cur.status === 'running' && lastProgress) {
-      cur.last_progress = lastProgress;
-    }
-  });
-  let stderrBuf = '';
-  proc.stderr.on('data', (chunk) => {
-    stderrBuf += chunk.toString('utf8');
-    if (stderrBuf.length > 64 * 1024) stderrBuf = stderrBuf.slice(-64 * 1024);
-  });
-  proc.on('close', (code) => {
-    clearTimeout(timer);
-    const cur = experiments.get(rec.experiment_id);
-    if (!cur || cur.status !== 'running') return;
-    const result = _lastJsonLine(fullOut + '\n' + lineBuf);
-    if (result && result.type === 'result' && result.status === 'finished' && result.record) {
-      const r = result.record;
-      _updateRecord(rec.experiment_id, {
-        status: 'finished',
-        metrics: r.metrics || null,
-        runtime_sec: r.runtime_sec,
-        target_column: r.target_column,
-        feature_columns: r.feature_columns,
-        model_family: r.model_family,
-        search: r.search || null,
-        children: r.children || [],
-        error: null,
-      });
-    } else {
-      const detail = (result && result.error) || stderrBuf.slice(-2000).trim() || `exit code ${code}`;
-      _updateRecord(rec.experiment_id, { status: 'failed', error: String(detail).slice(0, 2000) });
-    }
-  });
-  proc.on('error', (err) => {
-    clearTimeout(timer);
-    _updateRecord(rec.experiment_id, { status: 'failed', error: `Failed to start Python: ${err.message}` });
-  });
-  return rec;
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch (_) {}
+      if (!experiments.get(rec.experiment_id) || experiments.get(rec.experiment_id).status === 'running') {
+        _updateRecord(rec.experiment_id, {
+          status: 'failed', error: `Training exceeded the ${ML_MAX_TRAIN_TIME_SEC}s limit.`,
+        });
+      }
+      // The process is killed; release the slot now and let the close handler
+      // no-op, so a missed close cannot leak the concurrency slot.
+      releaseSlot();
+    }, timeoutMs);
+    if (timer.unref) timer.unref();
+
+    let lineBuf = '';
+    let fullOut = '';
+    let lastProgress = '';
+
+    proc.stdout.on('data', (chunk) => {
+      const text = chunk.toString('utf8');
+      fullOut += text;
+      if (fullOut.length > 2 * 1024 * 1024) fullOut = fullOut.slice(-2 * 1024 * 1024);
+      lineBuf += text;
+      if (lineBuf.length > 512 * 1024) lineBuf = lineBuf.slice(-512 * 1024);
+      const lines = lineBuf.split('\n');
+      lineBuf = lines.pop();
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t.startsWith('{')) continue;
+        try {
+          const msg = JSON.parse(t);
+          if (msg && msg.type === 'progress' && msg.message) lastProgress = String(msg.message);
+        } catch (_) {}
+      }
+      const cur = experiments.get(rec.experiment_id);
+      if (cur && cur.status === 'running' && lastProgress) {
+        cur.last_progress = lastProgress;
+      }
+    });
+    let stderrBuf = '';
+    proc.stderr.on('data', (chunk) => {
+      stderrBuf += chunk.toString('utf8');
+      if (stderrBuf.length > 64 * 1024) stderrBuf = stderrBuf.slice(-64 * 1024);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      releaseSlot(); // release even if the record was deleted/already terminal
+      const cur = experiments.get(rec.experiment_id);
+      if (!cur || cur.status !== 'running') return;
+      const result = _lastJsonLine(fullOut + '\n' + lineBuf);
+      if (result && result.type === 'result' && result.status === 'finished' && result.record) {
+        const r = result.record;
+        _updateRecord(rec.experiment_id, {
+          status: 'finished',
+          metrics: r.metrics || null,
+          runtime_sec: r.runtime_sec,
+          target_column: r.target_column,
+          feature_columns: r.feature_columns,
+          model_family: r.model_family,
+          search: r.search || null,
+          children: r.children || [],
+          error: null,
+        });
+      } else {
+        const detail = (result && result.error) || stderrBuf.slice(-2000).trim() || `exit code ${code}`;
+        _updateRecord(rec.experiment_id, { status: 'failed', error: String(detail).slice(0, 2000) });
+      }
+    });
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      releaseSlot();
+      _updateRecord(rec.experiment_id, { status: 'failed', error: `Failed to start Python: ${err.message}` });
+    });
+    return rec;
+  } catch (e) {
+    releaseSlot();
+    // If setup failed after creating the record, don't leave a queued/running
+    // ghost with no process.
+    try {
+      if (rec && experiments.get(rec.experiment_id)) {
+        const cur = experiments.get(rec.experiment_id);
+        if ((cur.status === 'queued' || cur.status === 'running') && !cur._proc) {
+          _updateRecord(cur.experiment_id, { status: 'failed', error: `Failed to start experiment: ${e.message}` });
+        }
+      }
+    } catch (_) {}
+    throw e;
+  }
 }
 
 function getExperiment(exp_id) {
@@ -981,6 +1029,122 @@ function deleteExperiment(exp_id) {
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
   return { experiment_id: exp_id, deleted: true };
 }
+
+function _iterExperimentRecords() {
+  const ids = new Set(experiments.keys());
+  const base = path.resolve(path.join(__dirname, 'ml_experiments'));
+  try {
+    if (fs.existsSync(base)) {
+      for (const name of fs.readdirSync(base)) {
+        if (_isValidId(name, 'exp')) ids.add(name);
+      }
+    }
+  } catch (_) {}
+  const out = [];
+  for (const id of ids) {
+    let rec = experiments.get(id);
+    if (!rec) {
+      try { rec = _readRecord(id); } catch (_) { continue; }
+    }
+    out.push(rec);
+  }
+  return out;
+}
+
+function _dirSizeBytes(dir) {
+  let total = 0;
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, entry.name);
+      if (entry.isDirectory()) total += _dirSizeBytes(p);
+      else if (entry.isFile()) { try { total += fs.statSync(p).size; } catch (_) {} }
+    }
+  } catch (_) {}
+  return total;
+}
+
+// Explicit, opt-in retention. Deletes old finished experiments (and failed
+// experiments only when ML_EXPERIMENT_RETENTION_INCLUDE_FAILED=1) older than
+// ML_EXPERIMENT_RETENTION_DAYS (0/disabled by default). Never touches
+// running/queued jobs (including live child processes), experiments referenced
+// by another experiment (rerun_of/parent_id), or ml_workspaces/ (user
+// datasets). Dry-run reports without deleting. Deletion only happens when the
+// caller explicitly invokes this (HTTP retention endpoint) AND the retention
+// policy is configured.
+function pruneExperiments({
+  dryRun = false,
+  retentionDays = ML_EXPERIMENT_RETENTION_DAYS,
+  now = Date.now(),
+  includeFailed = process.env.ML_EXPERIMENT_RETENTION_INCLUDE_FAILED === '1',
+} = {}) {
+  const days = Number(retentionDays);
+  const enabled = Number.isFinite(days) && days > 0;
+  const result = {
+    enabled,
+    retentionDays: enabled ? days : 0,
+    dryRun: !!dryRun,
+    deleted: [],
+    retained: [],
+    errors: [],
+  };
+  const records = _iterExperimentRecords();
+  if (!enabled) {
+    for (const r of records) {
+      result.retained.push({
+        experiment_id: r.experiment_id,
+        status: r.status,
+        updated_at: r.updated_at || r.created_at,
+        reason: 'retention_disabled',
+      });
+    }
+    return result;
+  }
+  const cutoff = now - days * 86400000;
+  const referenced = new Set();
+  for (const r of records) {
+    if (r.rerun_of) referenced.add(r.rerun_of);
+    if (r.parent_id) referenced.add(r.parent_id);
+  }
+  for (const r of records) {
+    const id = r.experiment_id;
+    const updated = r.updated_at || r.created_at;
+    const updatedMs = Date.parse(updated);
+    const base = { experiment_id: id, status: r.status, updated_at: updated };
+    if (r.status === 'running' || r.status === 'queued' || r._proc) {
+      result.retained.push({ ...base, reason: 'active' });
+      continue;
+    }
+    if (referenced.has(id)) {
+      result.retained.push({ ...base, reason: 'referenced' });
+      continue;
+    }
+    if (r.status !== 'finished' && !(includeFailed && r.status === 'failed')) {
+      result.retained.push({ ...base, reason: r.status === 'failed' ? 'failed_retained' : `status_${r.status}` });
+      continue;
+    }
+    if (!Number.isFinite(updatedMs) || updatedMs >= cutoff) {
+      result.retained.push({ ...base, reason: 'within_retention' });
+      continue;
+    }
+    if (dryRun) {
+      result.deleted.push({ ...base, would_delete: true, bytes: _dirSizeBytes(_expDir(id)) });
+      continue;
+    }
+    try {
+      const bytes = _dirSizeBytes(_expDir(id));
+      fs.rmSync(_expDir(id), { recursive: true, force: true });
+      experiments.delete(id);
+      result.deleted.push({ ...base, bytes });
+    } catch (e) {
+      result.errors.push({ experiment_id: id, error: e.message });
+    }
+  }
+  result.deleted.sort((a, b) => String(a.experiment_id).localeCompare(String(b.experiment_id)));
+  result.retained.sort((a, b) => String(a.experiment_id).localeCompare(String(b.experiment_id)));
+  return result;
+}
+
+function getActiveExperimentCount() { return activeExperimentRuns.size; }
 
 function rerunExperiment(exp_id) {
   const rec = getExperiment(exp_id);
@@ -1096,6 +1260,8 @@ module.exports = {
   renameExperiment,
   deleteExperiment,
   rerunExperiment,
+  pruneExperiments,
+  getActiveExperimentCount,
   compareExperiments,
   predictWithExperiment,
   getModelCatalog,
@@ -1107,6 +1273,8 @@ module.exports = {
   ML_MAX_SEARCH_TRIALS,
   ML_MAX_PREDICT_ROWS,
   ML_MAX_ARTIFACT_BYTES,
+  ML_MAX_CONCURRENT_EXPERIMENTS,
+  ML_EXPERIMENT_RETENTION_DAYS,
   CLASSIFICATION_MODELS,
   REGRESSION_MODELS,
 };

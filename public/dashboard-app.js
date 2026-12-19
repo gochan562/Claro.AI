@@ -439,8 +439,7 @@ let notebookRegistry = {
         // stop running job when cell deleted
         const t = cell.training;
         if (['queued','loading','training','evaluating'].includes(t.status)) {
-          console.log(`[TRAIN-DIAG] deleteCell auto-stop cellId=${cellId} job_id=${t.job_id} status=${t.status}`);
-          stopTrainingCell(cellId, { caller: 'deleteCell', userInitiated: true });
+          stopTrainingCell(cellId);
         }
         if (trainingCharts[cellId]) {
           try { trainingCharts[cellId].destroy(); } catch(_) {}
@@ -2160,11 +2159,8 @@ let notebookRegistry = {
 
       try {
         const artUrl = new URL(`/api/train/artifacts/${encodeURIComponent(jobId)}`, window.location.href).toString();
-        console.log(`[TRAIN-DIAG] fetch artifacts ${artUrl} href=${window.location.href}`);
         const res = await fetch(artUrl);
-        console.log(`[TRAIN-DIAG] artifacts response status=${res.status} content-type=${res.headers.get('content-type')}`);
         const data = await res.json();
-        console.log(`[TRAIN-DIAG] artifacts data`, data);
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         // data: {ready, training_method, base_model_id, task_type, artifact_dir, adapter_dir, model_dir, files, ...}
         const isLora = data.training_method === 'lora';
@@ -2216,11 +2212,8 @@ let notebookRegistry = {
       let data;
       try {
         const artUrl2 = new URL(`/api/train/artifacts/${encodeURIComponent(jobId)}`, window.location.href).toString();
-        console.log(`[TRAIN-DIAG] useTrained fetch ${artUrl2}`);
         const res = await fetch(artUrl2);
-        console.log(`[TRAIN-DIAG] useTrained response status=${res.status}`);
         data = await res.json();
-        console.log(`[TRAIN-DIAG] useTrained data`, data);
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       } catch (err) {
         alert(`Cannot use training: ${err.message}`);
@@ -2501,23 +2494,15 @@ print(f"Loaded trained model from {MODEL_DIR}")
           lora_dropout: Number(t.lora_dropout),
           target_modules: t.target_modules,
         };
-        console.log(`[TRAIN-DIAG] POST ${startUrl} body=`, startBody, ` href=${window.location.href}`);
-        // TEMP-DIAG: the Training Cell sends no provider field — the server's
-        // environment alone decides local vs ZeroGPU (see backend diagnostics).
-        console.log(`[TRAIN-DIAG] provider field in request: ${('provider' in startBody) ? JSON.stringify(startBody.provider) : '(absent — server env decides)'}`);
         const res = await fetch(startUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(startBody)
         });
-        console.log(`[TRAIN-DIAG] POST response status=${res.status} content-type=${res.headers.get('content-type')}`);
         const data = await res.json();
-        console.log(`[TRAIN-DIAG] POST response data=`, data);
         if (!res.ok) throw new Error(data.error || 'Failed to start training');
 
         t.job_id = data.job_id;
-        // TEMP-DIAG: the created job_id is the correlation key for every later line.
-        console.log(`[TRAIN-DIAG] job created cell=${cellId} job_id=${data.job_id} status=${data.status}`);
         t.status = data.status || 'queued';
         updateNotebook();
         renderTrainingStatus(cellId);
@@ -2548,31 +2533,19 @@ print(f"Loaded trained model from {MODEL_DIR}")
       }
     }
 
-    async function stopTrainingCell(cellId, opts = {}) {
+    async function stopTrainingCell(cellId) {
       if (TRAINING_SUSPENDED) return; // no jobs can exist while suspended
-      const isUserInitiated = opts.userInitiated !== false; // default true when called from button
-      const caller = opts.caller || (isUserInitiated ? 'user-click Stop button' : 'automatic');
       const nb = getActiveNotebook();
       const cell = nb?.cells.find(c => c.id === cellId);
-      if (!cell || !cell.training || !cell.training.job_id) {
-        console.warn(`[TRAIN-DIAG] stopTrainingCell called but no job_id cellId=${cellId} caller=${caller}`);
-        return;
-      }
+      if (!cell || !cell.training || !cell.training.job_id) return;
       const jobId = cell.training.job_id;
-      const ts = new Date().toISOString();
-      const stack = (new Error().stack || '').split('\n').slice(1,5).join(' | ');
-      console.log(`[TRAIN-DIAG] stopTrainingCell cellId=${cellId} job_id=${jobId} caller=${caller} userInitiated=${isUserInitiated} status=${cell.training.status} step=${cell.training.progress?.current_step}/${cell.training.progress?.total_steps} ts=${ts} href=${window.location.href} stack=${stack}`);
       try {
         const stopUrl = new URL('/api/train/stop', window.location.href).toString();
-        console.log(`[TRAIN-DIAG] POST ${stopUrl} job_id=${jobId} caller=${caller}`);
         const res = await fetch(stopUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ job_id: jobId, _diag_caller: caller, _diag_cellId: cellId, _diag_userInitiated: isUserInitiated, _diag_stack: stack })
+          body: JSON.stringify({ job_id: jobId })
         });
-        console.log(`[TRAIN-DIAG] stop response status=${res.status} for ${jobId} caller=${caller}`);
-        const data = await res.json();
-        console.log(`[TRAIN-DIAG] stop data`, data);
         if (!res.ok) throw new Error(data.error || 'Stop failed');
         cell.training.status = 'failed';
         cell.training.logs.push('⏹ Stopped by user');
@@ -2603,21 +2576,10 @@ print(f"Loaded trained model from {MODEL_DIR}")
 
       let es;
       try {
-        // Diagnostics for URL construction
-        console.log(`[TRAIN-DIAG] attachTrainingSSE cellId=${cellId} jobId=${jobId} href=${window.location.href}`);
         const urlStr = `/api/train/metrics/${encodeURIComponent(jobId)}?stream=1`;
-        console.log(`[TRAIN-DIAG] EventSource URL string: ${urlStr}`);
         const url = new URL(urlStr, window.location.href);
-        console.log(`[TRAIN-DIAG] EventSource URL resolved: ${url.toString()}`);
-        try {
-          es = new EventSource(url.toString());
-          console.log(`[TRAIN-DIAG] EventSource created for ${jobId}`);
-        } catch (e) {
-          console.error(`[TRAIN-DIAG] EventSource constructor threw for ${url.toString()}:`, e);
-          throw e;
-        }
+        es = new EventSource(url.toString());
       } catch (e) {
-        console.error(`[TRAIN-DIAG] EventSource construction failed for jobId=${jobId}`, e);
         // Also try to surface the real error in the UI instead of generic
         const nb = getActiveNotebook();
         const cell = nb?.cells.find(c => c.id === cellId);
@@ -2634,101 +2596,48 @@ print(f"Loaded trained model from {MODEL_DIR}")
 
       es.addEventListener('metrics', (e) => {
         try {
-          // TEMP-DIAG: full parse trace — RAW, PARSED, CLASS, STATE, RENDER.
-          console.log(`[TRAIN-DIAG] UI RAW metrics event cell=${cellId} data=${e.data.slice(0, 500)}`);
           const m = JSON.parse(e.data);
-          console.log(`[TRAIN-DIAG] UI PARSED metrics event cell=${cellId}`, JSON.stringify(m).slice(0, 300));
-          console.log(`[TRAIN-DIAG] UI CLASS cell=${cellId} kind=metrics (backend event label) hasLog=${!!(m && m.line)} hasError=${!!(m && m.error)}`);
           handleTrainingMetric(cellId, m);
-          console.log(`[TRAIN-DIAG] UI RENDER cell=${cellId} after=metrics handled`);
         } catch(_) {}
       });
       es.addEventListener('progress', (e) => {
         try {
-          // TEMP-DIAG
-          console.log(`[TRAIN-DIAG] UI RAW progress event cell=${cellId} bytes=${e.data.length} data=${e.data.slice(0, 500)}`);
           const p = JSON.parse(e.data);
-          console.log(`[TRAIN-DIAG] UI PARSED progress event cell=${cellId}`, JSON.stringify(Object.keys(p || {})));
-          console.log(`[TRAIN-DIAG] UI CLASS cell=${cellId} kind=progress (backend event label) hasLog=${!!(p && p.line)} hasMessage=${!!(p && p.message)} hasError=${!!(p && p.error)} hasTrainingError=${/training_error/.test(e.data)} hasStatus=${!!(p && p.status)}`);
           const nb = getActiveNotebook();
           const cell = nb?.cells.find(c => c.id === cellId);
           if (cell && cell.training) {
             cell.training.progress = p;
             cell.training.status = cell.training.status; // keep
             renderTrainingStatus(cellId);
-            // TEMP-DIAG: exact post-update state + which render branch ran.
-            try {
-              const t = cell.training;
-              console.log(`[TRAIN-DIAG] UI STATE cell=${cellId} status=${t.status} error=${t.error || 'none'} logs.length=${(t.logs || []).length} latestLog=${JSON.stringify((t.logs || []).slice(-1)[0] || null).slice(0, 160)}`);
-              const logsEl = document.getElementById(`tr-${cellId}-logs`);
-              const errBox = document.getElementById(`tr-${cellId}-errorbox`);
-              console.log(`[TRAIN-DIAG] UI RENDER cell=${cellId} branch=progress-handler logsEl=${logsEl ? (logsEl.style.display === 'none' ? 'hidden' : 'shown') : 'MISSING'} errBox=${errBox ? (errBox.style.display === 'none' ? 'hidden' : 'shown') : 'MISSING'} logContainerUpdated=false (progress handler never touches it)`);
-            } catch (_) {}
             updateNotebook();
           }
         } catch(_) {}
       });
       es.addEventListener('status', (e) => {
         try {
-          // TEMP-DIAG
-          console.log(`[TRAIN-DIAG] UI RAW status event cell=${cellId} data=${e.data.slice(0, 200)}`);
           const s = JSON.parse(e.data);
-          console.log(`[TRAIN-DIAG] UI CLASS cell=${cellId} kind=status (backend event label) hasLog=false hasError=${!!(s && s.error)}`);
           const nb = getActiveNotebook();
           const cell = nb?.cells.find(c => c.id === cellId);
           if (cell && cell.training) {
             cell.training.status = s.status;
             renderTrainingStatus(cellId);
-            // TEMP-DIAG
-            try {
-              const t = cell.training;
-              console.log(`[TRAIN-DIAG] UI STATE cell=${cellId} status=${t.status} error=${t.error || 'none'} logs.length=${(t.logs || []).length}`);
-              console.log(`[TRAIN-DIAG] UI RENDER cell=${cellId} branch=status-handler errBox=${(() => { const b = document.getElementById(`tr-${cellId}-errorbox`); return b ? (b.style.display === 'none' ? 'hidden(no t.error)' : 'shown') : 'MISSING'; })()} logContainerUpdated=false (status handler never touches it)`);
-            } catch (_) {}
             updateNotebook();
           }
         } catch(_) {}
       });
       es.addEventListener('log', (e) => {
         try {
-          // TEMP-DIAG
-          console.log(`[TRAIN-DIAG] UI RAW log event cell=${cellId} data=${e.data.slice(0, 200)}`);
           const l = JSON.parse(e.data);
-          console.log(`[TRAIN-DIAG] UI CLASS cell=${cellId} kind=log (backend event label) line=${JSON.stringify(l && l.line).slice(0, 160)}`);
           const nb = getActiveNotebook();
           const cell = nb?.cells.find(c => c.id === cellId);
-          // TEMP-DIAG items 1-4: lookup outcome + BEFORE state.
-          console.log(`[TRAIN-DIAG] UI LOGTRACE cell=${cellId} cellFound=${!!(cell && cell.training)} cellIdType=${cell ? typeof cell.id : 'n/a'} jobId=${cell && cell.training ? cell.training.job_id : 'n/a'}`);
           if (cell && cell.training) {
-            const t = cell.training;
-            console.log(`[TRAIN-DIAG] UI BEFORE cell=${cellId} status=${t.status} error=${t.error || 'none'} logs.length=${(t.logs || []).length} latestLog=${JSON.stringify((t.logs || []).slice(-1)[0] || null).slice(0, 160)}`);
             cell.training.logs.push(l.line);
             if (cell.training.logs.length > 200) cell.training.logs.shift();
-            // TEMP-DIAG items 5-6: AFTER state.
-            console.log(`[TRAIN-DIAG] UI AFTER cell=${cellId} logs.length=${cell.training.logs.length} latestLog=${JSON.stringify(cell.training.logs.slice(-1)[0]).slice(0, 160)}`);
-            // TEMP-DIAG items 9+12: element identity — duplicates mean updates hit a stale node.
-            const dupes = document.querySelectorAll(`[id="tr-${cellId}-logs"]`);
             const logsEl = document.getElementById(`tr-${cellId}-logs`);
-            console.log(`[TRAIN-DIAG] UI EL cell=${cellId} idCount=${dupes.length} selected=${logsEl ? logsEl.tagName : 'NULL'} inDOM=${logsEl ? logsEl.isConnected : false}`);
             if (logsEl) {
               logsEl.style.display = '';
               logsEl.textContent = cell.training.logs.slice(-40).join('\n');
               logsEl.scrollTop = logsEl.scrollHeight;
-              // TEMP-DIAG items 7,8,10,11: no renderTrainingStatus() runs on this
-              // path by design; verify the DOM write landed and is visible.
-              try {
-                const cs = window.getComputedStyle(logsEl);
-                console.log(`[TRAIN-DIAG] UI RENDER cell=${cellId} renderTrainingStatusCalled=false path=log-handler-direct-write textLen=${logsEl.textContent.length} textHead=${JSON.stringify(logsEl.textContent.slice(0, 120))} display=${cs.display} visibility=${cs.visibility} height=${logsEl.offsetHeight}`);
-              } catch (_) {}
-              // TEMP-DIAG item 12: detect a later render overwriting this write.
-              try {
-                const snapshot = logsEl.textContent;
-                const elRef = logsEl;
-                setTimeout(() => {
-                  const sameNode = document.getElementById(`tr-${cellId}-logs`) === elRef;
-                  console.log(`[TRAIN-DIAG] UI OVERWRITE-CHECK cell=${cellId} +500ms sameNodeSelected=${sameNode} stillThere=${elRef.isConnected} textUnchanged=${elRef.textContent === snapshot} idCount=${document.querySelectorAll(`[id="tr-${cellId}-logs"]`).length}`);
-                }, 500);
-              } catch (_) {}
             }
             updateNotebook();
           }
@@ -2736,8 +2645,6 @@ print(f"Loaded trained model from {MODEL_DIR}")
       });
       es.addEventListener('done', (e) => {
         try {
-          // TEMP-DIAG: terminal frame — never lose it silently.
-          console.log(`[TRAIN-DIAG] UI done event cell=${cellId} data=${e.data.slice(0, 300)}`);
           const d = JSON.parse(e.data);
           const nb = getActiveNotebook();
           const cell = nb?.cells.find(c => c.id === cellId);
@@ -2805,15 +2712,11 @@ print(f"Loaded trained model from {MODEL_DIR}")
         if (['finished','failed'].includes(cell.training.status)) { clearInterval(trainingPollTimers[cellId]); return; }
         try {
           const statusUrl = new URL(`/api/train/status/${encodeURIComponent(jobId)}`, window.location.href).toString();
-          console.log(`[TRAIN-DIAG] polling status ${statusUrl}`);
           const res = await fetch(statusUrl);
           if (!res.ok) {
-            console.warn(`[TRAIN-DIAG] status fetch failed ${res.status} for ${jobId}`);
             return;
           }
           const data = await res.json();
-          // TEMP-DIAG: every poll response is logged so silent stalls are visible.
-          console.log(`[TRAIN-DIAG] poll status cell=${cellId} job=${jobId} status=${data.status} error=${data.error || 'none'}`);
           cell.training.status = data.status;
           cell.training.progress = data.progress;
           cell.training.logs = cell.training.logs || [];
@@ -3189,21 +3092,17 @@ print(f"Loaded trained model from {MODEL_DIR}")
             cellElement.appendChild(_interim);
             try {
               const _inferUrl = new URL('/api/inference/trained', window.location.href).toString();
-              console.log(`[TRAIN-DIAG] POST ${_inferUrl} job_id=${_trainedJobId} prompt=${_prompt.slice(0,50)} task=${_task}`);
               const _res = await fetch(_inferUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ job_id: _trainedJobId, prompt: _prompt, max_new_tokens: 64, task: _task })
               });
-              console.log(`[TRAIN-DIAG] inference response status=${_res.status} content-type=${_res.headers.get('content-type')}`);
               const _data = await _res.json();
-              console.log(`[TRAIN-DIAG] inference data`, _data);
               if (!_res.ok) throw new Error(_data.error || `HTTP ${_res.status}`);
               output = _data.output || _data.text || JSON.stringify(_data);
               hasError = false;
               cell.outputFormat = 'text';
             } catch (err) {
-              console.error(`[TRAIN-DIAG] trained inference failed for ${_trainedJobId}:`, err);
               // Fallback to normal ZeroGPU/Modal path if trained endpoint fails
               console.warn('Trained inference endpoint failed, falling back to normal:', err);
               if (gpuProvider.provider === 'zerogpu' &&
@@ -5114,19 +5013,12 @@ function buildTaskAwareInputs(internalTask, fields) {
           body:    JSON.stringify(body)
         });
 
-        const status = res.status;
-        const contentType = res.headers.get('content-type') || 'N/A';
-        const contentLength = res.headers.get('content-length') || 'N/A';
         const rawText = await res.text();
-
-        writeGpuLine(`🔍 DIAG: POST /api/zerogpu-run → status=${status} content-type=${contentType} content-length=${contentLength}`, 'gray');
-        writeGpuLine(`🔍 DIAG: first 3000 chars: ${rawText.slice(0, 3000)}`, 'gray');
 
         let data;
         try {
           data = JSON.parse(rawText);
         } catch (e) {
-          writeGpuLine(`🔍 DIAG: JSON parse failed: ${e.message}`, 'red');
           data = { error: 'Non-JSON response from server', raw: rawText.slice(0, 500) };
         }
 

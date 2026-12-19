@@ -43,93 +43,6 @@ DEFAULT_TASK = "text-generation"
 MAX_NEW_TOKENS_LIMIT = 2048
 
 
-def _gguf_backend_diagnostics():
-    """TEMPORARY GGUF import diagnostics (Space runtime only).
-
-    Runs in the Gradio app process itself — the SAME Python environment that
-    serves inference, not the pip build step — to determine whether the
-    "not installed" report means: package absent, wrong environment, import
-    failure, native .so failure, or CUDA failure. Prints only
-    environment/import facts (never tokens or model data), and every probe
-    is individually guarded so diagnostics can never crash Space startup.
-    """
-    def _show(label, value):
-        try:
-            print(f"[CLARO-GGUF] {label}={value}", flush=True)
-        except Exception:
-            pass
-
-    import sys as _sys
-    _show("python executable", _sys.executable)
-    try:
-        _show("python version", _sys.version.split()[0])
-    except Exception as _e:
-        _show("python version", f"unknown ({_e})")
-    try:
-        import importlib.metadata as _md
-        try:
-            _show("pip show llama-cpp-python", f"version={_md.version('llama-cpp-python')}")
-        except Exception as _e:
-            _show("pip show llama-cpp-python", f"not-found ({type(_e).__name__}: {_e})")
-        try:
-            _show("llama-cpp-python package location", str(_md.distribution("llama-cpp-python").locate_file("")))
-        except Exception as _e:
-            _show("llama-cpp-python package location", f"unknown ({type(_e).__name__}: {_e})")
-    except Exception as _e:
-        _show("pip show llama-cpp-python", f"metadata-unavailable ({_e})")
-    try:
-        import llama_cpp
-        _show("llama_cpp import", "success")
-        _show("llama_cpp version", getattr(llama_cpp, "__version__", "unknown"))
-        _show("llama_cpp module path", getattr(llama_cpp, "__file__", "unknown"))
-    except Exception as _e:
-        _show("llama_cpp import", f"failure ({type(_e).__name__}: {_e})")
-        _show("llama_cpp version", "unknown (import failed)")
-        _show("llama_cpp module path", "unknown (import failed)")
-        if "musl" in str(_e) or "shared library" in str(_e):
-            _show("abi-hint", "musl-linked libllama on a glibc image — install the manylinux CUDA wheel; do not report this as 'not installed'")
-        try:
-            import traceback as _tb
-            _lines = "".join(_tb.format_exc(limit=6)).strip().splitlines()
-            for _i, _ln in enumerate([ln for ln in _lines if ln.strip()][-8:]):
-                _show(f"import traceback[{_i}]", _ln.strip()[:300])
-        except Exception:
-            pass
-        return
-    try:
-        from llama_cpp import Llama  # noqa: F401
-        _show("Llama import", f"success ({getattr(Llama, '__name__', type(Llama).__name__)})")
-    except Exception as _e:
-        _show("Llama import", f"failure ({type(_e).__name__}: {_e})")
-        try:
-            import traceback as _tb
-            _lines = "".join(_tb.format_exc(limit=6)).strip().splitlines()
-            for _i, _ln in enumerate([ln for ln in _lines if ln.strip()][-8:]):
-                _show(f"Llama traceback[{_i}]", _ln.strip()[:300])
-        except Exception:
-            pass
-    # Native-library verification: the Llama import above already dlopens the
-    # extension (proving the .so loads — not merely that the package directory
-    # exists). Additionally reject a musl-linked libllama outright.
-    try:
-        import os as _os
-        _base = _os.path.dirname(getattr(llama_cpp, "__file__", "") or "")
-        _lib = _find_libllama(_base)
-        if not _lib:
-            _show("libllama musl-linked", "unknown (libllama.so not found under package)")
-        else:
-            _show("libllama path", _lib)
-            _r = _libllama_requires_musl(_lib)
-            if _r is True:
-                _show("libllama musl-linked", "REJECTED (requires libc.musl — need manylinux build)")
-            elif _r is False:
-                _show("libllama musl-linked", "no")
-            else:
-                _show("libllama musl-linked", "unknown (unreadable)")
-    except Exception as _e:
-        _show("libllama musl-linked", f"unknown ({type(_e).__name__}: {_e})")
-
-
 def _startup_diagnostics():
     """Log runtime versions at Space startup. Versions only — no secrets,
     no model/data contents. Helps distinguish environment issues (torch/CUDA
@@ -156,8 +69,6 @@ def _startup_diagnostics():
         print("[CLARO] runtime AutoImageProcessor import ok", flush=True)
     except Exception as e:
         print(f"[CLARO] runtime AutoImageProcessor import failed: {e}", flush=True)
-    # GGUF backend import probe (temporary detailed diagnostics above).
-    _gguf_backend_diagnostics()
     try:
         import PIL
         print(f"[CLARO] runtime pillow={PIL.__version__}", flush=True)
@@ -168,20 +79,6 @@ def _startup_diagnostics():
         print(f"[CLARO] runtime spaces={getattr(spaces, '__version__', 'unknown')}", flush=True)
     except Exception as e:
         print(f"[CLARO] runtime spaces import failed: {e}", flush=True)
-    # TEMPORARY startup diagnostics (web-framework stack versions).
-    # Uses getattr: some of these packages may not expose __version__.
-    # Remove once the current environment issue is resolved.
-    try:
-        import sys
-        print(f"[CLARO] runtime python={sys.version.split()[0]}", flush=True)
-    except Exception as e:
-        print(f"[CLARO] runtime python version unknown: {e}", flush=True)
-    for _mod_name in ("gradio", "gradio_client", "spaces", "fastapi", "starlette", "anyio"):
-        try:
-            _mod = __import__(_mod_name)
-            print(f"[CLARO] runtime {_mod_name}={getattr(_mod, '__version__', 'unknown')}", flush=True)
-        except Exception as e:
-            print(f"[CLARO] runtime {_mod_name} import failed: {e}", flush=True)
 
 
 _startup_diagnostics()
@@ -474,50 +371,9 @@ def show_cache():
 from train_api import _train_gpu_duration
 
 
-def _train_gpu_duration_traced(train_request_json=None, *args, **_kwargs):
-    # TEMP-DIAG: logs the EXACT inputs spaces hands the duration callable and
-    # the EXACT value returned to the scheduler. Behavior-preserving: the
-    # return value is passed through untouched.
-    try:
-        in_repr = repr(train_request_json)
-        if args:
-            in_repr += f" args={len(args)}x"
-        if _kwargs:
-            in_repr += f" kwargs={sorted(_kwargs.keys())}"
-        print(f"[TRAIN-DIAG] duration callable inputs: {in_repr[:400]}", flush=True)
-    except Exception:
-        pass
-    final = _train_gpu_duration(train_request_json, *args, **_kwargs)
-    try:
-        print(f"[TRAIN-DIAG] duration callable returning final_spaces_gpu_duration={final} to scheduler", flush=True)
-    except Exception:
-        pass
-    return final
-
-
-@spaces.GPU(duration=_train_gpu_duration_traced)
+@spaces.GPU(duration=_train_gpu_duration)
 def _gpu_train(train_request_json=None, *args, **kwargs):
-    # TEMP-DIAG [CLARO-TRAIN-REQ]: exact call shape at the Gradio boundary,
-    # BEFORE any parsing/unpacking. Prints only — inputs, outputs, duration
-    # wiring and training behavior are unchanged.
-    try:
-        print("[CLARO-TRAIN-REQ]", flush=True)
-        print(f"args type={type(args).__name__}", flush=True)
-        print(f"args repr={repr(args)[:2000]}", flush=True)
-        print(f"kwargs keys={sorted(kwargs.keys()) if kwargs else []}", flush=True)
-        if len(args) == 1:
-            print(f"single positional arg type={type(args[0]).__name__}", flush=True)
-            print(f"single positional arg repr={repr(args[0])[:2000]}", flush=True)
-    except Exception as _e:
-        print(f"[CLARO-TRAIN-REQ] inspect failed: {_e}", flush=True)
     yield from train_fn(_unpack_request(train_request_json, args, kwargs))
-
-
-# DIAGNOSTIC (item 3): the exact object supplied as duration= above.
-# The scheduler receives this callable's per-call RETURN value, not a number.
-print(f"[CLARO-DURATION] duration= object for _gpu_train: {getattr(_train_gpu_duration_traced, '__qualname__', repr(_train_gpu_duration_traced))} "
-      f"module={getattr(_train_gpu_duration_traced, '__module__', '?')} id={id(_train_gpu_duration_traced)} "
-      f"delegates_to=train_api._train_gpu_duration", flush=True)
 
 
 TRAIN_REQUEST_EXAMPLE = json.dumps({

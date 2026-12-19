@@ -1,16 +1,14 @@
 'use strict';
 // Regression: the exact structured `ingest_error` response path for
-// POST /api/ml/datasets/hf must carry the backend's sanitized diagnostics
-// plus the deployment marker. Asserts against the LIVE Express app
-// (real _mlErr JSON), not source text — a stale server process would fail
-// the diagnostics_version assertion, which is the point.
+// POST /api/ml/datasets/hf must carry the backend's sanitized diagnostics.
+// Asserts against the LIVE Express app (real _mlErr JSON), not source text.
 //
 // Covers:
 //   1. Python structured error, exit 1 (classic _fail path)
 //   2. Python structured error, exit 0 (returned, not exited — must
 //      still be forwarded)
 //   3. Python crash without JSON (synthesized diagnostics)
-//   4. Success responses stay marker-free (error-only marker)
+//   4. Success/validation responses stay error-only (no diagnostics)
 
 const assert = require('assert');
 const http = require('http');
@@ -71,7 +69,7 @@ async function main() {
   const realBin = process.env.PYTHON_BIN;
 
   try {
-    // ── 1. Structured error, exit 1: diagnostics + marker in the JSON body ──
+    // ── 1. Structured error, exit 1: diagnostics in the JSON body ──
     {
       const bin = writeFakeBin('ml-http-quota.js',
         `console.log(JSON.stringify({ type: 'error', ` +
@@ -92,10 +90,8 @@ async function main() {
         assert(Array.isArray(d.paths) && d.paths.length, 'paths present');
         assert(Array.isArray(d.disk) && typeof d.disk[0].free_bytes === 'number',
           'statvfs free space present');
-        assert.strictEqual(r.body.diagnostics_version, 'hf-diag-v1',
-          'deployment marker MISSING — running server is STALE');
         assert(!r.raw.includes('Traceback'), 'no traceback in response');
-        ok('structured ingest_error response carries diagnostics + hf-diag-v1 marker');
+        ok('structured ingest_error response carries diagnostics');
       } finally {
         if (realBin === undefined) delete process.env.PYTHON_BIN; else process.env.PYTHON_BIN = realBin;
         fs.unlinkSync(bin);
@@ -115,8 +111,7 @@ async function main() {
         assert.strictEqual(r.body.code, 'ingest_error');
         assert(r.body.diagnostics, 'diagnostics forwarded on exit-0 structured error');
         assert.strictEqual(r.body.diagnostics.errno, 122);
-        assert.strictEqual(r.body.diagnostics_version, 'hf-diag-v1');
-        ok('exit-0 structured error still forwarded with diagnostics + marker');
+        ok('exit-0 structured error still forwarded with diagnostics');
       } finally {
         if (realBin === undefined) delete process.env.PYTHON_BIN; else process.env.PYTHON_BIN = realBin;
         fs.unlinkSync(bin);
@@ -136,7 +131,6 @@ async function main() {
         assert(d, `synthesized diagnostics MISSING: ${r.raw}`);
         assert.strictEqual(d.error_type, 'SubprocessCrash');
         assert(Array.isArray(d.disk) && d.disk.length, 'local disk snapshot present');
-        assert.strictEqual(r.body.diagnostics_version, 'hf-diag-v1');
         // Sanitize policy: bare exception TYPE NAME allowed (same class as
         // Python's root_cause_type); raw stderr text and traceback framing
         // must never appear.
@@ -146,22 +140,21 @@ async function main() {
         assert(!d.error_message.includes('MemoryError') &&
                !d.error_message.includes('Traceback'),
           'raw stderr text stays out of error_message');
-        ok('crash response carries synthesized diagnostics + marker, no stderr leak');
+        ok('crash response carries synthesized diagnostics, no stderr leak');
       } finally {
         if (realBin === undefined) delete process.env.PYTHON_BIN; else process.env.PYTHON_BIN = realBin;
         fs.unlinkSync(bin);
       }
     }
 
-    // ── 4. Marker is error-path-only (sanity) ──
+    // ── 4. Validation errors never reach the ingest path (no diagnostics) ──
     {
-      // Validation error never reaches the ingest path → no marker, no diagnostics.
+      // Validation error never reaches the ingest path → no diagnostics.
       const r = await post(port, { dataset_id: 'not-a-valid-id' });
       assert.strictEqual(r.status, 400);
       assert.strictEqual(r.body.code, 'bad_request');
-      assert.strictEqual(r.body.diagnostics_version, undefined);
       assert.strictEqual(r.body.diagnostics, undefined);
-      ok('validation errors stay marker-free (marker identifies the ingest path)');
+      ok('validation errors stay diagnostics-free (diagnostics identify the ingest path)');
     }
   } finally {
     server.close();

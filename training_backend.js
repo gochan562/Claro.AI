@@ -234,15 +234,8 @@ function validateTrainingRequest(body) {
     throw Object.assign(new Error(`Training method '${training_method}' is not supported by preset '${modelPreset.id}' (${modelPreset.name}). Supported: ${modelPreset.trainingMethods.join(', ')}`), { code: 'bad_request', status: 400 });
   }
 
-  // TEMP-DIAG: provider provenance — requested (body) vs env vs resolved.
   // The Training Cell never sends `provider`; resolution is env-driven here.
-  try {
-    console.error(`[TRAIN-DIAG] validate requested provider=${body && body.provider !== undefined ? JSON.stringify(body.provider) : '(absent from request)'} TRAINING_PROVIDER=${process.env.TRAINING_PROVIDER || '(unset)'} GPU_PROVIDER=${process.env.GPU_PROVIDER || '(unset)'}`);
-  } catch (_) {}
   const validatedProvider = (body.provider || process.env.TRAINING_PROVIDER || 'local').toLowerCase();
-  try {
-    console.error(`[TRAIN-DIAG] validate resolved provider=${validatedProvider}`);
-  } catch (_) {}
   return {
     model_id,
     dataset_id,
@@ -390,13 +383,6 @@ function getArtifactMetadata(job_id) {
   }
   // Use job.artifacts_dir if set, but verify it matches derived dir (prevent stale)
   const artifactDir = job.artifacts_dir && path.resolve(job.artifacts_dir) === dir ? job.artifacts_dir : dir;
-  // [ARTIFACT-DIAG] item 13-14: exact stored field vs exact checked path.
-  try {
-    console.error(`[ARTIFACT-DIAG] check job_id=${job_id}`);
-    console.error(`[ARTIFACT-DIAG] check job.artifacts_dir=${job.artifacts_dir}`);
-    console.error(`[ARTIFACT-DIAG] check path=${artifactDir}`);
-    console.error(`[ARTIFACT-DIAG] check exists=${fs.existsSync(artifactDir)}`);
-  } catch (_) {}
 
   if (!fs.existsSync(artifactDir) || !fs.statSync(artifactDir).isDirectory()) {
     throw Object.assign(new Error(`Artifact directory not found: ${artifactDir}`), { code: 'missing_artifact', status: 404 });
@@ -576,12 +562,6 @@ function _hubPathOf(id) {
   return null;
 }
 
-function _logArtifactRehydrate(job_id, local_exists, hub_path, attempted, result, final_dir) {
-  try {
-    console.error(`[ARTIFACT-DIAG] rehydrate job_id=${job_id} local_exists=${local_exists} hub_path=${hub_path || 'none'} rehydration_attempted=${attempted} rehydration_result=${result} final_artifact_dir=${final_dir}`);
-  } catch (_) {}
-}
-
 async function _rehydrateJobFromHub(id, dir, hubPath, job) {
   const zipBuf = await _downloadHubArtifact(hubPath, null);
   fs.mkdirSync(dir, { recursive: true });
@@ -616,24 +596,20 @@ async function getArtifactMetadataAsync(job_id) {
   const id = String(job_id || '').trim();
   try {
     const meta = getArtifactMetadata(id);
-    _logArtifactRehydrate(id, true, _hubPathOf(id), false, 'cache-hit', meta.artifact_dir);
-    return meta;
+  return meta;
   } catch (err) {
     if (!err || err.code !== 'missing_artifact' || !/Artifact directory not found/.test(String((err && err.message) || ''))) throw err;
   }
   const dir = _safeArtifactDir(id); // validates job_id format / traversal
   const job = jobs.get(id) || null;
   if (!job) {
-    _logArtifactRehydrate(id, false, null, false, 'unavailable-no-record', dir);
     throw Object.assign(new Error(`Artifact unavailable for job ${id}: local cache missing at ${dir} and no completed job record to rehydrate from.`), { code: 'missing_artifact', status: 404 });
   }
   if (job.status !== 'finished') {
-    _logArtifactRehydrate(id, false, _hubPathOf(id), false, 'not-finished', dir);
     throw Object.assign(new Error(`Job not finished (status=${job.status})`), { code: 'job_not_finished', status: 400 });
   }
   const hubPath = job.hub_path || (job.manifest && job.manifest.hub_path) || null;
   if (!hubPath) {
-    _logArtifactRehydrate(id, false, null, false, 'unavailable-no-hub-path', dir);
     throw Object.assign(new Error(`Artifact unavailable for job ${id}: local cache missing at ${dir} and no Hub reference (hub_path) to rehydrate from.`), { code: 'missing_artifact', status: 404 });
   }
   let inflight = _rehydrateInflight.get(id);
@@ -645,14 +621,12 @@ async function getArtifactMetadataAsync(job_id) {
   } else {
     try { await inflight; } catch (e) { rehErr = e; }
   }
-  if (rehErr) {
+if (rehErr) {
     const msg = String((rehErr && rehErr.message) || rehErr).slice(0, 300);
-    _logArtifactRehydrate(id, false, hubPath, true, `failed:${msg.slice(0, 120)}`, dir);
     throw Object.assign(new Error(`Artifact unavailable for job ${id}: local cache missing and Hub rehydration failed: ${msg}`), { code: (rehErr && rehErr.code) || 'artifact_error', status: (rehErr && rehErr.status) || 502 });
   }
   // Recheck: full file validation against the rehydrated local cache.
   const meta = getArtifactMetadata(id);
-  _logArtifactRehydrate(id, false, hubPath, true, 'success', meta.artifact_dir);
   return meta;
 }
 
@@ -793,7 +767,6 @@ function _findPythonWithDeps() {
 function _finalizeFailure(job, message, code = 'training_error') {
   if (job.end_time) return job; // already terminal: never emit a second done
   const text = String(message || code || 'training_error');
-  console.error(`[TRAIN-DIAG] job failed job=${job.job_id} code=${code} message=${text.slice(0, 300)}`);
   _log(job, `[TRAIN] training_error: ${text}`);
   _setStatus(job, 'failed');
   _updateProgress(job, { gpu_status: 'idle', eta: 0 });
@@ -820,8 +793,6 @@ function _finalizeSuccess(job, { finalProgress = false } = {}) {
 
 function _startPythonTraining(job) {
   const cfg = job.config;
-  // TEMP-DIAG: proves the LOCAL Python path executed (spawns training_runner.py).
-  console.error(`[TRAIN-DIAG] _startPythonTraining CALLED job=${job.job_id} (local training_runner.py will spawn)`);
   // Prefer env, but verify it has deps; otherwise try to find one that does
   let pythonBin = process.env.PYTHON_BIN || 'python3';
   // Quick check: if the requested bin doesn't have torch, try to find one that does
@@ -1125,8 +1096,6 @@ function _logTrainSse(event, rawData) {
 async function _postZeroGpuFn(apiBase, fnName, body, signal, token, timeoutMs = 30000) {
   const url = `${apiBase}/call/v2/${fnName}`;
   const ctrl = new AbortController();
-  // TEMP-DIAG: distinguish our own timeout abort from an outer (user/stop)
-  // abort so timeouts are never misreported as user cancellation.
   let ownTimeoutFired = false;
   const timer = setTimeout(() => { ownTimeoutFired = true; ctrl.abort(); }, timeoutMs);
   const onAbort = () => ctrl.abort();
@@ -1262,13 +1231,6 @@ async function _fetchZeroGpuSse(apiBase, fnName, eventId, signal, token, onGener
     if (eventType === 'complete') {
       try {
         const parsed = JSON.parse(dataBuf);
-        // TEMP-DIAG: every terminal frame, with manifest status + artifact presence.
-        try {
-          const arr = Array.isArray(parsed) ? parsed : [parsed];
-          let man = null;
-          try { man = typeof arr[0] === 'string' ? JSON.parse(arr[0]) : arr[0]; } catch (_) {}
-          console.error(`[TRAIN-DIAG] ZeroGPU complete frame event=${eventId} manifest=${man ? man.status : 'unparseable'} hasFile=${!!(arr[1] && typeof arr[1] === 'object')}`);
-        } catch (_) {}
         return { done: true, data: parsed };
       }
       catch (parseErr) {
@@ -1283,8 +1245,6 @@ async function _fetchZeroGpuSse(apiBase, fnName, eventId, signal, token, onGener
     if (eventType === 'error') {
       hadError = true;
       errMsg = dataBuf;
-      // TEMP-DIAG: error frames are terminal for the stream — log immediately.
-      console.error(`[TRAIN-DIAG] ZeroGPU error frame event=${eventId} body=${String(dataBuf).slice(0, 300)}`);
       return null;
     }
     if (eventType === 'generating' && onGenerating) {
@@ -1402,16 +1362,6 @@ function _classifyZeroGpuErrorFrame(errMsg) {
 // (markers + metric lines) so both providers drive identical UI updates.
 function _applyRemoteTrainEvent(job, ev) {
   if (!ev || typeof ev !== 'object') return;
-  // TEMP-DIAG: log every remote event as it is applied to the job, so a
-  // failure can never pass through this layer without a server-side trace.
-  try {
-    const summary = ev.type === 'metric' && ev.metric ? `step=${ev.metric.step}`
-      : ev.type === 'progress' && ev.progress ? `total_steps=${ev.progress.total_steps}`
-      : ev.type === 'status' ? String(ev.status)
-      : ev.type === 'error' ? String(ev.error || '').slice(0, 120)
-      : String(ev.line || '').slice(0, 120);
-    console.error(`[TRAIN-DIAG] remote event job=${job.job_id} type=${ev.type} ${summary}`);
-  } catch (_) {}
   if (ev.type === 'metric' && ev.metric) {
     _applyTrainerMetric(job, ev.metric);
     return;
@@ -1488,12 +1438,9 @@ function _zeroGpuFileCandidates(apiBase, file) {
   return out;
 }
 
-async function _downloadZeroGpuFile(apiBase, file, signal, token, diag) {
+async function _downloadZeroGpuFile(apiBase, file, signal, token) {
   const maxBytes = Number(process.env.ZEROGPU_TRAIN_MAX_ARTIFACT_BYTES || 2000000000);
   const candidates = _zeroGpuFileCandidates(apiBase, file);
-  // [ARTIFACT-DIAG] collector (optional, diagnostic only — no behavior change).
-  const _ad = diag && typeof diag === 'object' ? diag : null;
-  if (_ad) { try { _ad.candidates = candidates.slice(); } catch (_) {} }
   if (!candidates.length) throw new ZeroGpuTrainError('ZeroGPU finished but returned no downloadable artifact file.', 'missing_artifact', 502);
   let lastErr = null;
   let lastHttp = '';
@@ -1534,8 +1481,6 @@ async function _downloadZeroGpuFile(apiBase, file, signal, token, diag) {
           `Possible sources: (A) HF Space page, (B) 404/405/500/502 page, (C) Replit/proxy page, (D) Gradio endpoint/path mismatch, (E) app startup/restart page.`);
         continue;
       }
-      // The URL below is the one whose bytes are actually consumed as the ZIP.
-      if (_ad) { try { _ad.okUrl = url; _ad.status = res.status; _ad.contentType = dlContentType; _ad.bytes = total; } catch (_) {} }
       return buf;
     } catch (err) {
       if (err instanceof ZeroGpuTrainError) throw err;
@@ -1655,16 +1600,7 @@ function _finishZeroGpuJob(job, manifest, file, sseTrace) {
   const { apiBase, token } = job._remote || {};
   const controller = new AbortController();
   if (job._remote) job._remote.downloadController = controller;
-  // [ARTIFACT-DIAG] items 1-6 up front (prints only — no behavior change).
-  try {
-    console.error(`[ARTIFACT-DIAG] job_id=${job.job_id}`);
-    console.error(`[ARTIFACT-DIAG] manifest=${JSON.stringify(manifest)}`);
-    console.error(`[ARTIFACT-DIAG] manifest.files=${JSON.stringify(manifest && manifest.files)}`);
-    console.error(`[ARTIFACT-DIAG] manifest.hub_path=${JSON.stringify(manifest && manifest.hub_path)}`);
-    console.error(`[ARTIFACT-DIAG] file=${JSON.stringify(file)}`);
-  } catch (_) {}
-  const adiag = { candidates: [], okUrl: null, status: null, contentType: null, bytes: 0 };
-  return _downloadZeroGpuFile(apiBase, file, controller.signal, token, adiag).then(
+  return _downloadZeroGpuFile(apiBase, file, controller.signal, token).then(
     (zipBuf) => {
       if (job._aborted) {
         _log(job, '[TRAIN] artifacts downloaded after cancel; results ignored');
@@ -1681,17 +1617,6 @@ function _finishZeroGpuJob(job, manifest, file, sseTrace) {
       job.hub_path = (manifest && manifest.hub_path) || null;
       job.manifest = manifest || null;
       _finalizeSuccess(job, { finalProgress: true });
-      // [ARTIFACT-DIAG] items 6-13 after extraction (prints only).
-      try {
-        console.error(`[ARTIFACT-DIAG] download_url=${adiag.okUrl}`);
-        console.error(`[ARTIFACT-DIAG] download_status=${adiag.status} content_type=${adiag.contentType}`);
-        console.error(`[ARTIFACT-DIAG] downloaded_bytes=${adiag.bytes}`);
-        console.error(`[ARTIFACT-DIAG] zip_entries=${JSON.stringify(names)}`);
-        console.error(`[ARTIFACT-DIAG] extract_dest=${dir}`);
-        console.error(`[ARTIFACT-DIAG] artifact_dir=${dir}`);
-        console.error(`[ARTIFACT-DIAG] dir_exists=${fs.existsSync(dir)}`);
-        console.error(`[ARTIFACT-DIAG] job.artifacts_dir=${job.artifacts_dir}`);
-      } catch (_) {}
     },
     (err) => {
       if (job._aborted) return;
@@ -1702,8 +1627,6 @@ function _finishZeroGpuJob(job, manifest, file, sseTrace) {
 
 function _startZeroGPUTraining(job) {
   const cfg = job.config;
-  // TEMP-DIAG: proves the REMOTE path executed (no local Python spawn on this path).
-  console.error(`[TRAIN-DIAG] _startZeroGPUTraining CALLED job=${job.job_id} (remote Space, never spawns local Python)`);
   let remote;
   try {
     remote = _zeroGpuTrainConfig(process.env);
@@ -1979,11 +1902,6 @@ async function refreshTotalStepsEstimate(job) {
 
 function startJob(job) {
   const provider = resolveTrainingProvider(process.env);
-  // TEMP-DIAG: full branch trace — config value in, branch out. There is no
-  // fallback: exactly one of the three branches below always runs.
-  try {
-    console.error(`[TRAIN-DIAG] startJob job=${job.job_id} config.provider=${job.config.provider} resolved provider=${provider} branch=${provider === 'zerogpu' ? '_startZeroGPUTraining' : provider === 'modal' ? 'modal-fail' : '_startPythonTraining'}`);
-  } catch (_) {}
   job.config.provider = provider;
   if (provider === 'zerogpu') {
     // Remote execution on the ZeroGPU Space — NEVER spawns local Python.
@@ -2011,12 +1929,6 @@ function stopJob(job_id, opts = {}) {
   if (['finished', 'failed'].includes(job.status)) return job;
   job._aborted = true;
   const caller = opts.caller || 'unknown';
-  const cellId = opts.cellId || 'unknown';
-  const userInitiated = opts.userInitiated;
-  const stack = opts.stack || '';
-  const ts = new Date().toISOString();
-  console.log(`[TRAIN-DIAG] stopJob job_id=${job_id} caller=${caller} cellId=${cellId} userInitiated=${userInitiated} status=${job.status} step=${job.progress?.current_step}/${job.progress?.total_steps} pid=${job._pythonProc?.pid} ts=${ts} stack=${String(stack).slice(0,800)}`);
-  _log(job, `[TRAIN-DIAG] stopJob caller=${caller} cellId=${cellId} userInitiated=${userInitiated} stack=${String(stack).slice(0,500)}`);
 
   // Terminate Python process and its children if possible
   if (job._remote) {

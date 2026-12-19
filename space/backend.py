@@ -300,7 +300,7 @@ class _GgufPreprocessor:
         return self._llm.detokenize(flat).decode("utf-8", errors="ignore")
 
 
-# ── TEMP-DIAG: GGUF worker diagnostics (prints only — never raises, never ──
+# ── GGUF worker diagnostics (prints only — never raises, never ──
 # logs prompts, weights, tokens, or secrets) ───────────────────────────────
 _CUDA_ERR_RE = re.compile(
     r"cuda|cublas|cudnn|nccl|cuBLAS|cuDNN|\bcu\w+|out of memory|"
@@ -427,10 +427,6 @@ class _GgufModel:
             if top_k is not None and int(top_k) > 0: args["top_k"] = int(top_k)
             if repetition_penalty and float(repetition_penalty) != 1.0:
                 args["repeat_penalty"] = float(repetition_penalty)
-        # TEMP-DIAG: exact llama_cpp call site (app.py _gpu_infer ->
-        # run_inference -> _generate_text -> here -> create_completion).
-        # Prints only; the original exception is re-raised unchanged so the
-        # ZeroGPU error mapping is intact.
         _gguf_worker_preflight(self._llm)
         try:
             resp = self._llm.create_completion(prompt, **args)

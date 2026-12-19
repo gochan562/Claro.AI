@@ -40,7 +40,6 @@ async function mlApi(path, opts) {
     if (data && typeof data === 'object') {
       err.code = data.code;
       if (data.diagnostics) err.diagnostics = data.diagnostics;
-      if (data.diagnostics_version) err.diagnostics_version = data.diagnostics_version;
     }
     throw err;
   }

@@ -746,21 +746,14 @@ async function _ingestHfInner({ dataset_id, split, config }) {
     console.error(`[ML-HF] ingest ok rows=${payload.manifest && payload.manifest.row_count}`);
     return { workspace_id: ws_id, manifest: payload.manifest, profile: payload.profile };
   } catch (err) {
-    // Server-side diagnostics (the server's logger): structured DIAG lines
-    // from the subprocess, the Python stderr traceback tail, and the
-    // sanitized diagnostics object. Nothing here is sent to the browser
-    // except err.diagnostics (allowlist-sanitized in _throwPythonResult).
+    // Server-side diagnostics (the server's logger): the Python stderr
+    // traceback tail and the sanitized diagnostics object. Nothing here is
+    // sent to the browser except err.diagnostics (allowlist-sanitized in
+    // _throwPythonResult).
     console.error(`[ML-HF] ingest FAILED dataset=${dataset_id} config=${config || '(auto)'} split=${split || '(auto)'} exit=${run.code} signal=${run.signal} timedOut=${run.timedOut}`);
-    for (const line of String(run.stdout || '').split('\n')) {
-      if (line.includes('[TRAIN-DIAG]')) console.error(line.trim());
-    }
     const stderrTail = String(run.stderr || '').trim().split('\n').slice(-25).join('\n');
     if (stderrTail) console.error(`[ML-HF] python stderr (tail):\n${stderrTail}`);
     if (err.diagnostics) console.error(`[ML-DIAG] ${JSON.stringify(err.diagnostics)}`);
-    // Temporary deployment marker: proves the RUNNING server executes this
-    // code path (Node caches modules at startup — a stale process never
-    // emits it). Remove once deployment is verified.
-    err.diagnostics_version = 'hf-diag-v1';
     throw err;
   }
 }

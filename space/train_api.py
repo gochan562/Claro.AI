@@ -173,30 +173,6 @@ def _train_gpu_duration(train_request_json=None, *args, **_kwargs):
     one flat config via normalize_duration_request (v2 gateway passes kwargs,
     Gradio UI passes positionally, raw bodies arrive enveloped).
     """
-    # DIAGNOSTIC: exact dynamic inputs on every invocation (named value).
-    try:
-        _in = repr(train_request_json)
-        if args:
-            _in += f" +args[{len(args)}]"
-        if _kwargs:
-            _in += f" +kwargs{sorted(_kwargs.keys())}"
-        print(f"[CLARO-DURATION] dynamic inputs={_in[:600]}", flush=True)
-    except Exception as _e:
-        print(f"[CLARO-DURATION] dynamic inputs=<unprintable: {_e}>", flush=True)
-    # DIAGNOSTIC: raw call shape BEFORE normalization (proves whether the
-    # request arrives as Mapping, JSON string, or Python-dict repr string).
-    try:
-        print(f"[CLARO-DURATION] raw args type={type(args).__name__}", flush=True)
-        print(f"[CLARO-DURATION] raw args repr={repr(args)[:600]}", flush=True)
-        print(f"[CLARO-DURATION] kwargs={sorted(_kwargs.keys()) if _kwargs else []}", flush=True)
-        if args:
-            print(f"[CLARO-DURATION] first positional type={type(args[0]).__name__}", flush=True)
-            print(f"[CLARO-DURATION] first positional repr={repr(args[0])[:600]}", flush=True)
-        else:
-            print("[CLARO-DURATION] first positional type=<none>", flush=True)
-            print("[CLARO-DURATION] first positional repr=<none>", flush=True)
-    except Exception as _e:
-        print(f"[CLARO-DURATION] raw shape inspect failed: {_e}", flush=True)
     # Normalize FIRST: one flat config dict from any packing shape.
     # (The v2 gateway hands this callable the raw body envelope, not the
     # parameter-mapped endpoint args — reading .get() off the raw object is
@@ -221,13 +197,6 @@ def _train_gpu_duration(train_request_json=None, *args, **_kwargs):
         if _cfg:
             obj = _cfg
             break
-    # TEMP-DIAG (item 10): normalized values BEFORE any calculation.
-    try:
-        print(f"[CLARO-DURATION] normalized keys={sorted(obj.keys())} "
-              f"epochs={obj.get('epochs', '(default 3)')!r} "
-              f"max_steps={obj.get('max_steps', obj.get('maxSteps', '(default None)'))!r}", flush=True)
-    except Exception:
-        pass
     try:
         epochs = max(1, int(obj.get("epochs", 3)))
     except Exception:
@@ -244,36 +213,6 @@ def _train_gpu_duration(train_request_json=None, *args, **_kwargs):
     # ZeroGPU allowance. Training semantics untouched — Trainer still stops
     # at exactly max_steps/epochs; this is only the GPU kill-switch window.
     final = max(120, min(_TRAIN_GPU_MAX, _TRAIN_GPU_HARD_MAX, requested))
-    # TEMP-DIAG: full duration provenance for every scheduled call.
-    print(f"[TRAIN-DIAG] duration requested max_steps={raw_max!r} epochs={epochs} "
-          f"computed total_steps={steps} requested={requested}s "
-          f"caps=[soft {_TRAIN_GPU_MAX}s, hard {_TRAIN_GPU_HARD_MAX}s] final={final}s",
-          flush=True)
-    # REQUIRED source-of-truth block: exact values feeding @spaces.GPU.
-    try:
-        _batch = obj.get("batch_size", obj.get("batchSize", "?"))
-    except Exception:
-        _batch = "?"
-    print("[CLARO] train GPU duration:\n"
-          f"requested_steps={raw_max!r}\n"
-          f"computed_steps={steps}\n"
-          f"computed_duration={requested}\n"
-          f"final_spaces_gpu_duration={final}\n"
-          f"max_steps={raw_max!r}\n"
-          f"total_steps={steps}\n"
-          f"epochs={epochs}\n"
-          f"batch_size={_batch}\n"
-          f"estimated_seconds_per_step=1.5\n"
-          f"calculated_duration={requested}\n"
-          f"caps_soft={_TRAIN_GPU_MAX}\n"
-          f"caps_hard={_TRAIN_GPU_HARD_MAX}",
-          flush=True)
-    if final < requested:
-        print(f"[TRAIN-DIAG] duration CLAMPED {requested}s -> {final}s by hard max "
-              f"(training semantics unchanged: Trainer still stops at max_steps/epochs; "
-              f"raise CLARO_TRAIN_GPU_DURATION_HARD_MAX only if HF allows more)", flush=True)
-    # DIAGNOSTIC (item 4): exact value returned to the Spaces scheduler.
-    print(f"[CLARO-DURATION] dynamic result={final}", flush=True)
     return final
 
 
@@ -640,14 +579,6 @@ def train(train_request_json: str):
     normally (bare `return`): never `return (tuple)`, whose StopIteration
     value Gradio's iterator handling discards.
     """
-    # TEMP-DIAG [CLARO-TRAIN-REQ]: exact value received by train() BEFORE
-    # request parsing. Prints only.
-    try:
-        print("[CLARO-TRAIN-REQ]", flush=True)
-        print(f"request_json type={type(train_request_json).__name__}", flush=True)
-        print(f"request_json repr={repr(train_request_json)[:2000]}", flush=True)
-    except Exception as _e:
-        print(f"[CLARO-TRAIN-REQ] inspect failed: {_e}", flush=True)
     # Normalize EXACTLY ONCE into the dict the worker validates: plain dict
     # and JSON-string shapes behave exactly as before; envelope / "data" /
     # Python-repr packings from the live v2 runtime now fold to the same dict
@@ -663,25 +594,6 @@ def train(train_request_json: str):
         # discard — so `return (manifest, file)` loses the manifest.
         yield json.dumps(manifest), None
         return
-
-    # Worker-seen max_steps/epochs from the NORMALIZED dict (compare with what
-    # the duration callable saw; any mismatch means packing divergence between
-    # the two). Prints only — duration calculation itself is untouched.
-    try:
-        print(f"[CLARO-DURATION] request max_steps={obj.get('max_steps', obj.get('maxSteps', '(absent)'))!r}", flush=True)
-        _dbg_steps = obj.get("max_steps", obj.get("maxSteps"))
-        try:
-            _dbg_steps = int(_dbg_steps) if _dbg_steps not in (None, "") else None
-        except Exception:
-            _dbg_steps = None
-        try:
-            _dbg_epochs = max(1, int(obj.get("epochs", 3)))
-        except Exception:
-            _dbg_epochs = 3
-        print(f"[CLARO-DURATION] total_steps={_dbg_steps if _dbg_steps else _dbg_epochs * 100}", flush=True)
-        print(f"[CLARO-DURATION] computed_duration={int(90 + (_dbg_steps if _dbg_steps else _dbg_epochs * 100) * 1.5)}", flush=True)
-    except Exception as _e:
-        print(f"[CLARO-DURATION] endpoint-entry inspect failed: {_e}", flush=True)
 
     cfg, err = validate_train_request(obj if isinstance(obj, dict) else {})
     if err:

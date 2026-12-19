@@ -99,7 +99,7 @@ async function run() {
   // Production symptom: OSError Errno 122 on the HF/tmpfs write. Python's
   // structured error payload must reach Node as err.diagnostics (root
   // cause, paths, free space, failing op) with secrets scrubbed, and the
-  // full detail must appear in the SERVER log ([ML-DIAG]/[TRAIN-DIAG]).
+  // full detail must appear in the SERVER log ([ML-DIAG]).
   {
     const diag = {
       error_type: 'DatasetError',
@@ -117,7 +117,6 @@ async function run() {
       note: 'token hf_FAKE-token-abcdef1234567890abcdef leaked Bearer sk-fake-key-1234567890abcdef',
     };
     const bin = writeFakeBin('ml-fake-quota.js',
-      `console.log('[TRAIN-DIAG] WRITE save_workspace:write data.csv path=/home/runner/workspace/ml_workspaces/mlw_x/data.csv free_GB=0.01');\n` +
       `console.log(JSON.stringify({ type: 'error', error: 'Hugging Face dataset load failed: Could not save dataset to workspace: [Errno 122] Disk quota exceeded', code: 'ingest_error', diagnostics: ${JSON.stringify(diag)} }));\n` +
       `process.exit(1);`);
     process.env.PYTHON_BIN = bin;
@@ -146,7 +145,6 @@ async function run() {
       // server log has the full detail
       const logAll = errs.join('\n');
       assert(logAll.includes('[ML-DIAG]'), 'structured diagnostics in server log');
-      assert(logAll.includes('[TRAIN-DIAG]'), 'TRAIN-DIAG write log in server log');
       assert(logAll.includes('hf_FAKE-token'), 'unsanitized detail stays server-side only');
       assert(!e.message.includes('Traceback'), 'no traceback in UI message');
     } finally {

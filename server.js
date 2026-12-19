@@ -90,14 +90,6 @@ function byokAllowedEndpointOrigins() {
     .map((s) => s.replace(/\/+$/, ''));
 }
 
-// ── TEMP instance marker (diagnostic only — proves which Node process
-// served a response while investigating the stale-header report; remove
-// after the investigation. Does not alter CSP or any route behavior.) ──
-app.use((req, res, next) => {
-  res.setHeader('X-Claro-Server-Version', 'csp-hf-v2');
-  next();
-});
-
 // ── CORS allow-list ────────────────────────────────────────────────────
 const allowedOrigins = (process.env.FRONTEND_ORIGIN || 'http://localhost:5000')
   .split(',').map(s=>s.trim()).filter(Boolean);
@@ -550,24 +542,18 @@ app.get('/api/train/list', (req, res) => {
 app.post('/api/train/stop', (req, res) => {
   const body = req.body || {};
   const job_id = String(body.job_id || body.jobId || req.query.job_id || '').trim();
-  const diagCaller = body._diag_caller || req.headers['x-diag-caller'] || 'unknown';
-  const diagCellId = body._diag_cellId || body.cellId || 'unknown';
-  const diagUserInitiated = body._diag_userInitiated;
-  const diagStack = body._diag_stack || '';
-  console.log(`[TRAIN-DIAG] POST /api/train/stop job_id=${job_id} caller=${diagCaller} cellId=${diagCellId} userInitiated=${diagUserInitiated} ts=${new Date().toISOString()} ip=${req.ip} stack=${String(diagStack).slice(0,500)}`);
   if (!job_id) return res.status(400).json({ error: 'job_id is required', code: 'bad_request' });
   const job = trainingBackend.getJob(job_id);
   if (!job) return res.status(404).json({ error: 'Job not found', code: 'not_found' });
-  const stopped = trainingBackend.stopJob(job_id, { caller: diagCaller, cellId: diagCellId, userInitiated: diagUserInitiated, stack: diagStack });
+  const stopped = trainingBackend.stopJob(job_id, { caller: 'api' });
   if (!stopped) return res.status(404).json({ error: 'Job not found', code: 'not_found' });
   return res.json({ job_id, status: stopped.status, message: 'Job stopped' });
 });
 
 app.post('/api/train/stop/:job_id', (req, res) => {
-  console.log(`[TRAIN-DIAG] POST /api/train/stop/:job_id job_id=${req.params.job_id} ts=${new Date().toISOString()} ip=${req.ip}`);
   const job = trainingBackend.getJob(req.params.job_id);
   if (!job) return res.status(404).json({ error: 'Job not found', code: 'not_found' });
-  const stopped = trainingBackend.stopJob(req.params.job_id, { caller: 'stop/:job_id', userInitiated: false });
+  const stopped = trainingBackend.stopJob(req.params.job_id, { caller: 'stop/:job_id' });
   if (!stopped) return res.status(404).json({ error: 'Job not found', code: 'not_found' });
   return res.json({ job_id: stopped.job_id, status: stopped.status, message: 'Job stopped' });
 });
@@ -775,9 +761,6 @@ function _mlErr(res, err) {
   // free disk space, failing operation) from the ML backend. Full
   // tracebacks stay in server logs; env vars/tokens never reach the client.
   if (err.diagnostics) body.diagnostics = err.diagnostics;
-  // Deployment marker from the HF ingest path ('hf-diag-v1'): its presence
-  // in a response proves the running process has the diagnostics code.
-  if (err.diagnostics_version) body.diagnostics_version = err.diagnostics_version;
   return res.status(status).json(body);
 }
 

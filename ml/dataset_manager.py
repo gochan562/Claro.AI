@@ -16,19 +16,6 @@ import pandas as pd
 MAX_PREVIEW_ROWS = 100
 
 
-def _log_write(path, op):
-    try:
-        dirname = os.path.dirname(path) if os.path.dirname(path) else '.'
-        if os.path.exists(dirname):
-            st = os.statvfs(dirname)
-            free_gb = st.f_bavail * st.f_frsize / (1024**3)
-        else:
-            free_gb = 'N/A'
-        print('[TRAIN-DIAG] WRITE %s path=%s free_GB=%s' % (op, path, free_gb))
-    except Exception:
-        print('[TRAIN-DIAG] WRITE %s path=(stats failed)' % (op,))
-
-
 # ── Structured failure diagnostics ──────────────────────────────────────
 # Allowlist-built ONLY: no environment variables, no tokens, no stderr text.
 # Filesystem paths listed here are our own artifacts and the HF cache dir
@@ -457,7 +444,6 @@ def save_workspace(base_dir, ws_id, df, manifest):
             e, 'save_workspace:create workspace dir',
             extra_paths=[p['root']],
             message='Could not create dataset workspace: %s' % e)
-    _log_write(p['data'], 'df.to_csv')
     try:
         df.to_csv(p['data'], index=False)
     except Exception as e:
@@ -467,7 +453,6 @@ def save_workspace(base_dir, ws_id, df, manifest):
             e, 'save_workspace:write data.csv',
             extra_paths=[p['data'], p['root']],
             message='Could not save dataset to workspace: %s' % e)
-    _log_write(p['manifest'], 'json.dump manifest')
     manifest = dict(manifest)
     manifest['sha256'] = dataset_sha256(p['data'])
     with open(p['manifest'], 'w') as f:

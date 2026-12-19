@@ -25,7 +25,7 @@ function loadFormatter() {
   return fn;
 }
 
-const FRIENDLY = '⚠️ ZeroGPU: GPU unavailable right now. Please try again later.';
+const FRIENDLY = 'Error: ZeroGPU unavailable right now. Please try again later.';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -55,14 +55,14 @@ test('2. gpu_unavailable line hides opaque backend text', () => {
 test('3. model_runtime keeps the red format with code', () => {
   const format = loadFormatter();
   const lines = format({ error: 'ZeroGPU model error: boom', code: 'model_runtime' });
-  assert.deepStrictEqual(lines, [{ text: '❌ ZeroGPU (model_runtime): ZeroGPU model error: boom', color: 'red' }]);
+  assert.deepStrictEqual(lines, [{ text: 'Error: ZeroGPU (model_runtime): ZeroGPU model error: boom', color: 'red' }]);
 });
 
 // 4. Missing code renders without parens.
 test('4. missing code renders without parens', () => {
   const format = loadFormatter();
   const lines = format({ error: 'Non-JSON response from server' });
-  assert.deepStrictEqual(lines, [{ text: '❌ ZeroGPU: Non-JSON response from server', color: 'red' }]);
+  assert.deepStrictEqual(lines, [{ text: 'Error: ZeroGPU: Non-JSON response from server', color: 'red' }]);
 });
 
 // 5. The error branch actually calls the helper (wiring guard).
@@ -77,7 +77,7 @@ test('5. error branch wires the helper', () => {
 
 // 6. Training UI translates the code too (shared classification).
 test('6. translateBackendError maps gpu_unavailable', () => {
-  const FRIENDLY_UI = '⚠️ ZeroGPU: GPU unavailable right now. Please try again later.';
+  const FRIENDLY_UI = 'Error: ZeroGPU unavailable right now. Please try again later.';
   assert.strictEqual(
     ui.translateBackendError('whatever', 'gpu_unavailable'),
     FRIENDLY_UI

@@ -1691,45 +1691,64 @@
     .ml-hf-meta { color: #64748b; font-size: 11.5px; margin-top: 3px; }
     .ml-tag { display: inline-block; background: #1e293b; color: #93c5fd; border-radius: 4px; padding: 0 5px; margin: 0 2px; font-size: 10.5px; }
   </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&amp;display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="design-tokens.css" />
 </head>
 <body>
-  <aside class="sidebar">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div class="sidebar-scrim" id="sidebar-scrim" aria-hidden="true"></div>
+  <aside class="sidebar" id="app-sidebar" aria-label="Claro.AI navigation">
+    <div class="sidebar-brand">
+      <span class="sidebar-brand-name">Claro.AI</span>
+      <span class="sidebar-brand-sub">AI / ML notebook</span>
+    </div>
+    <button class="sidebar-close" id="sidebar-close" type="button" aria-label="Close navigation"><i data-lucide="x"></i></button>
     <div class="user">
-      <img src="https://api.dicebear.com/6.x/identicon/svg?seed=user" alt="Avatar">
+      <img src="https://api.dicebear.com/6.x/identicon/svg?seed=user" alt="" width="40" height="40">
       <h3 id="user-name">Local User</h3>
     </div>
-    <ul class="nav-links" id="main-nav">
-      <li class="active" data-tab="notebooks">📓 Notebooks</li>
-      <li data-tab="hf-updates">🧠 HF Updates</li>
-      <li data-tab="datasets">🗂️ Datasets</li>
-      <li data-tab="payment-plans">💳 Payment Plans</li>
-      <li data-tab="settings">⚙️ Settings</li>
+    <ul class="nav-links" id="main-nav" aria-label="Main navigation">
+      <li class="active" data-tab="notebooks"><button type="button" class="nav-item" aria-current="page"><i data-lucide="book-open"></i> Notebooks</button></li>
+      <li><button type="button" class="nav-item" id="nav-experiments"><i data-lucide="flask-conical"></i> Experiments</button></li>
+      <li data-tab="hf-updates"><button type="button" class="nav-item"><i data-lucide="radar"></i> HF Updates</button></li>
+      <li data-tab="datasets"><button type="button" class="nav-item"><i data-lucide="database"></i> Datasets</button></li>
+      <li data-tab="payment-plans"><button type="button" class="nav-item"><i data-lucide="credit-card"></i> Payment Plans</button></li>
+      <li data-tab="settings"><button type="button" class="nav-item"><i data-lucide="settings"></i> Settings</button></li>
     </ul>
   </aside>
 
-  <main class="main-content">
+  <main class="main-content" id="main-content" tabindex="-1">
+    <h1 class="sr-only">Claro.AI</h1>
+    <div class="mobile-topbar">
+      <button class="toolbar-btn" id="sidebar-toggle" type="button" aria-label="Open navigation" aria-controls="app-sidebar" aria-expanded="false"><i data-lucide="menu"></i></button>
+      <span class="mobile-topbar-brand">Claro.AI</span>
+    </div>
     <section class="section" id="notebook-workspace">
       <div class="notebook-toolbar">
-        <h2 style="flex: 1; margin: 0;">Notebook</h2>
+        <h2 style="flex: 1; margin: 0;"><i data-lucide="book-open"></i> Notebook</h2>
         <div class="add-cell-dropdown" id="add-cell-dropdown-static">
-          <button class="toolbar-btn" onclick="toggleAddCellMenu('static')">+ Add Cell ▾</button>
+          <button class="toolbar-btn" onclick="toggleAddCellMenu('static')"><i data-lucide="plus"></i> Add Cell</button>
           <div class="add-cell-menu" id="add-cell-menu-static">
-            <div class="add-cell-menu-item" onclick="addCell('code');closeAddCellMenu()"><span class="menu-icon">💻</span><div><div>Code Cell</div><div class="menu-desc">Python executed locally (browser)</div></div></div>
-            <div class="add-cell-menu-item" onclick="addCell('markdown');closeAddCellMenu()"><span class="menu-icon">📝</span><div><div>Markdown Cell</div><div class="menu-desc">Formatted text &amp; notes</div></div></div>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('code');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="code"></i></span><span class="add-cell-menu-text"><span>Code Cell</span><span class="menu-desc">Python executed locally (browser)</span></span></button>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('markdown');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="file-text"></i></span><span class="add-cell-menu-text"><span>Markdown Cell</span><span class="menu-desc">Formatted text &amp; notes</span></span></button>
             <div class="add-cell-menu-sep"></div>
-            <div class="add-cell-menu-item" onclick="addCell('model');closeAddCellMenu()"><span class="menu-icon">🤖</span><div><div>Model Cell</div><div class="menu-desc">Load a Hugging Face model</div></div></div>
-            <div class="add-cell-menu-item" onclick="addCell('parameter');closeAddCellMenu()"><span class="menu-icon">🎛️</span><div><div>Parameter Cell</div><div class="menu-desc">Sliders for model config</div></div></div>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('model');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="bot"></i></span><span class="add-cell-menu-text"><span>Model Cell</span><span class="menu-desc">Load a Hugging Face model</span></span></button>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('parameter');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="sliders-horizontal"></i></span><span class="add-cell-menu-text"><span>Parameter Cell</span><span class="menu-desc">Sliders for model config</span></span></button>
             <div class="add-cell-menu-sep"></div>
           </div>
         </div>
-        <button class="toolbar-btn run-btn" onclick="runAllCells()">▶ Run All</button>
-        <button class="toolbar-btn" onclick="runMarkdownCells()">▶ Run Markdown</button>
-        <button class="toolbar-btn" onclick="openStorageManager()" title="Inspect and clean ML caches">💾 Storage</button>
-        <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)">🔑 Providers</button>
-        <button class="toolbar-btn" onclick="stopActiveGpuRun()" title="Stop the running GPU/BYOK request">⏹ Stop</button>
+        <button class="toolbar-btn run-btn" onclick="runAllCells()"><i data-lucide="play"></i> Run All</button>
+        <button class="toolbar-btn" onclick="runMarkdownCells()"><i data-lucide="play"></i> Run Markdown</button>
+        <button class="toolbar-btn" onclick="openStorageManager()" title="Inspect and clean ML caches"><i data-lucide="hard-drive"></i> Storage</button>
+        <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)"><i data-lucide="key"></i> Providers</button>
+        <button class="toolbar-btn" onclick="stopActiveGpuRun()" title="Stop the running GPU/BYOK request"><i data-lucide="square"></i> Stop</button>
         <div class="gpu-indicator" id="gpu-indicator">
+          <span class="gpu-label">GPU</span>
+          <span class="gpu-status" id="gpu-status" aria-live="polite">Idle</span>
           <span class="gpu-dot idle" id="gpu-dot"></span>
-          <div class="gpu-tooltip" id="gpu-tooltip">⚪ GPU: A10G · Idle (connects when you run a cell)</div>
+          <div class="gpu-tooltip" id="gpu-tooltip">GPU: A10G · Idle (connects when you run a cell)</div>
         </div>
       </div>
 
@@ -1737,8 +1756,8 @@
 
       <div class="gpu-console-panel">
         <div class="gpu-console-header">
-          <div class="gpu-console-dots"><span></span><span></span><span></span></div>
-          <span class="gpu-console-title">GPU CONSOLE — live output from Modal</span>
+          <i data-lucide="terminal"></i>
+          <span class="gpu-console-title">GPU Console</span>
           <button class="gpu-console-clear" onclick="clearGpuTerminal()">Clear</button>
         </div>
         <div id="gpu-terminal"></div>
@@ -1747,16 +1766,16 @@
 
     <section class="section" id="hf-updates-workspace" style="display:none;">
       <div class="hfu-toolbar">
-        <h2 style="flex:1;margin:0;">🧠 Hugging Face Updates</h2>
-        <button class="toolbar-btn run-btn" onclick="loadHFUpdates()">↻ Refresh</button>
+        <h2 style="flex:1;margin:0;"><i data-lucide="radar"></i> Hugging Face Updates</h2>
+        <button class="toolbar-btn run-btn" onclick="loadHFUpdates()"><i data-lucide="rotate-cw"></i> Refresh</button>
       </div>
 
       <div class="hfu-tabs">
-        <button class="hfu-tab active" onclick="switchUpdateTab('trending', this)">🔥 Trending Models</button>
-        <button class="hfu-tab" onclick="switchUpdateTab('new-models', this)">✨ New Models</button>
-        <button class="hfu-tab" onclick="switchUpdateTab('spaces', this)">🚀 Spaces</button>
-        <button class="hfu-tab" onclick="switchUpdateTab('datasets', this)">📦 Datasets</button>
-        <button class="hfu-tab" onclick="switchUpdateTab('blog', this)">📰 Blog</button>
+        <button class="hfu-tab active" onclick="switchUpdateTab('trending', this)"><i data-lucide="flame"></i> Trending Models</button>
+        <button class="hfu-tab" onclick="switchUpdateTab('new-models', this)"><i data-lucide="sparkles"></i> New Models</button>
+        <button class="hfu-tab" onclick="switchUpdateTab('spaces', this)"><i data-lucide="rocket"></i> Spaces</button>
+        <button class="hfu-tab" onclick="switchUpdateTab('datasets', this)"><i data-lucide="package"></i> Datasets</button>
+        <button class="hfu-tab" onclick="switchUpdateTab('blog', this)"><i data-lucide="newspaper"></i> Blog</button>
       </div>
 
       <div id="hfu-trending"    class="hfu-panel"><div class="hfu-loading">Loading…</div></div>
@@ -1768,21 +1787,21 @@
 
     <section class="section" id="datasets-workspace" style="display:none;">
       <div class="hfu-toolbar">
-        <h2 style="flex:1;margin:0;">🗂️ Datasets</h2>
+        <h2 style="flex:1;margin:0;"><i data-lucide="database"></i> Datasets</h2>
       </div>
       <div class="hf-search-row">
-        <input type="text" id="ds-search" placeholder="Search Hugging Face datasets…" oninput="clearTimeout(window._dsTimer); window._dsTimer = setTimeout(() => loadDatasets(true), 400)" />
+        <input type="text" id="ds-search" aria-label="Search Hugging Face datasets" autocomplete="off" placeholder="Search Hugging Face datasets…" oninput="clearTimeout(window._dsTimer); window._dsTimer = setTimeout(() => loadDatasets(true), 400)" />
         <button class="toolbar-btn run-btn" onclick="loadDatasets(true)">Search</button>
       </div>
       <div class="filter-controls" style="margin-bottom:16px;">
-        <select id="ds-sort" onchange="loadDatasets(true)">
+        <select id="ds-sort" aria-label="Dataset sort" onchange="loadDatasets(true)">
           <option value="">Trending</option>
           <option value="downloads">Most Downloaded</option>
           <option value="likes">Most Liked</option>
           <option value="createdAt">Newest</option>
           <option value="lastModified">Recently Updated</option>
         </select>
-        <select id="ds-tag" onchange="loadDatasets(true)">
+        <select id="ds-tag" aria-label="Dataset tag" onchange="loadDatasets(true)">
           <option value="">All Tags</option>
           <option value="nlp">NLP</option>
           <option value="audio">Audio</option>
@@ -1803,28 +1822,28 @@
     </section>
 
     <section class="section" id="payment-plans-workspace" style="display:none;">
-      <h2>💳 Payment Plans</h2>
+      <h2><i data-lucide="credit-card"></i> Payment Plans</h2>
       <p style="color:#94a3b8;margin-top:12px;">Coming soon.</p>
     </section>
 
     <section class="section" id="settings-workspace" style="display:none;">
-      <h2>⚙️ Settings</h2>
+      <h2><i data-lucide="settings"></i> Settings</h2>
       <p style="color:#94a3b8;margin-top:12px;">Coming soon.</p>
     </section>
 
-    <div id="model-picker-modal" class="modal">
+    <div id="model-picker-modal" class="modal" role="dialog" aria-modal="true" aria-label="Select Hugging Face Model">
       <div class="modal-content">
         <div class="modal-header">
           <h3>Select Hugging Face Model</h3>
-          <span class="close-modal" onclick="closeModelPicker()">&times;</span>
+          <button type="button" class="close-modal" onclick="closeModelPicker()" aria-label="Close dialog"><i data-lucide="x"></i></button>
         </div>
         <div class="modal-body">
           <div class="hf-search-row">
-            <input type="text" id="model-search" placeholder="Search Hugging Face models..." />
+            <input type="text" id="model-search" aria-label="Search Hugging Face models" autocomplete="off" placeholder="Search Hugging Face models…" />
             <button class="toolbar-btn run-btn" onclick="loadHFModels(true)">Search</button>
           </div>
           <div class="filter-controls">
-            <select id="task-filter" onchange="loadHFModels(true)">
+            <select id="task-filter" aria-label="Model task" onchange="loadHFModels(true)">
               <option value="">All Tasks</option>
               <option value="text-generation">Text Generation</option>
               <option value="text2text-generation">Text-to-Text</option>
@@ -1838,7 +1857,7 @@
               <option value="feature-extraction">Feature Extraction</option>
               <option value="zero-shot-classification">Zero-Shot Classification</option>
             </select>
-            <select id="sort-filter" onchange="loadHFModels(true)">
+            <select id="sort-filter" aria-label="Model sort" onchange="loadHFModels(true)">
               <option value="trending">Trending</option>
               <option value="downloads">Most Downloaded</option>
               <option value="likes">Most Liked</option>
@@ -1854,11 +1873,11 @@
       </div>
     </div>
     <!-- Storage Manager modal -->
-    <div id="providers-modal" class="modal">
+    <div id="providers-modal" class="modal" role="dialog" aria-modal="true" aria-label="GPU Providers">
       <div class="modal-content" style="width:min(640px, 94vw);">
         <div class="modal-header">
-          <h3>🔑 GPU Providers</h3>
-          <span class="close-modal" onclick="closeProviderManager()">&times;</span>
+          <h3><i data-lucide="key"></i> GPU Providers</h3>
+          <button type="button" class="close-modal" onclick="closeProviderManager()" aria-label="Close dialog"><i data-lucide="x"></i></button>
         </div>
         <div class="modal-body">
           <p style="color:#94a3b8;font-size:12.5px;margin:0 0 10px;">
@@ -1883,11 +1902,11 @@
       </div>
     </div>
 
-    <div id="storage-manager-modal" class="modal">
+    <div id="storage-manager-modal" class="modal" role="dialog" aria-modal="true" aria-label="Storage Manager">
       <div class="modal-content" style="width:min(600px, 94vw);">
         <div class="modal-header">
-          <h3>💾 Storage Manager</h3>
-          <span class="close-modal" onclick="closeStorageManager()">&times;</span>
+          <h3><i data-lucide="hard-drive"></i> Storage Manager</h3>
+          <button type="button" class="close-modal" onclick="closeStorageManager()" aria-label="Close dialog"><i data-lucide="x"></i></button>
         </div>
         <div class="modal-body">
           <div id="storage-summary" style="margin-bottom:10px;">
@@ -1921,9 +1940,12 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/markdown/markdown.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="/pyodide_local.js"></script>
+  <script src="vendor/lucide.min.js"></script>
+  <script src="icons.js"></script>
   <script src="byok.js"></script>
   <script src="training_ui.js"></script>
   <script src="ml_experiment.js"></script>
   <script src="dashboard-app.js"></script>
+  <script src="navigation.js"></script>
 </body>
 </html>

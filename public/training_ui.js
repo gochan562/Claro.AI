@@ -431,7 +431,7 @@ function translateBackendError(errMsg, code) {
       low.includes('runtimeerror')
     )
   ) {
-    return "⚠️ ZeroGPU: GPU unavailable right now. Please try again later.";
+    return "Error: ZeroGPU unavailable right now. Please try again later.";
   }
   if (low.includes('training_error')) return "Training failed. Open Training Logs for technical details.";
   if (low.includes('bad_request')) return "Something in the configuration looks off. Check the highlighted fields.";

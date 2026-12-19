@@ -152,10 +152,10 @@ async function main() {
     await w.requestStorageCleanup('datasets');
     await w.confirmStorageCleanup();
     const result = w.document.getElementById('storage-result').innerHTML;
-    assert(result.includes('✅'), 'success notification shown');
+    assert(result.includes('Cleaned'), 'success notification shown');
     assert(result.includes('2 item(s)'), 'removed count shown');
     assert(result.includes('336.0 MB'), 'reclaimed bytes shown');
-    assert(!result.includes('❌'), 'no error on success');
+    assert(!result.includes('Cleanup failed'), 'no error on success');
     assert.strictEqual(cleanups, 1);
     assert(w.document.getElementById('storage-confirm').style.display === 'none');
     // stats refreshed after cleanup (log contains 3+ stats fetches)
@@ -175,9 +175,9 @@ async function main() {
     await w.requestStorageCleanup('temp');
     await w.confirmStorageCleanup();
     const result = w.document.getElementById('storage-result').innerHTML;
-    assert(result.includes('❌'), 'error shown');
+    assert(result.includes('Cleanup failed'), 'error shown');
     assert(result.includes('disk busy'), 'meaningful message shown');
-    assert(!result.includes('✅'), 'no success on failure');
+    assert(!result.includes('Cleaned'), 'no success on failure');
   });
 
   await test('6. duplicate cleanups disabled while an operation runs', async () => {
@@ -228,12 +228,12 @@ async function main() {
       .find((b) => b.getAttribute('onclick') === 'openStorageManager()');
     const btn = findBtn();
     assert(btn, 'Storage button present in the editor toolbar');
-    assert.strictEqual(btn.textContent.trim(), '💾 Storage');
+    assert.strictEqual(btn.textContent.trim(), 'Storage');
     // existing toolbar functionality unchanged: neighbors intact
     const onclk = (sel) => [...toolbar.querySelectorAll('button')].map((b) => b.getAttribute('onclick'));
     const all = onclk();
     assert(all.includes('runAllCells()') && all.includes('runMarkdownCells()') &&
-           all.includes('toggleMlExperiments()') && all.includes('backToList()'),
+           all.includes('toggleMlExperiments(this)') && all.includes('backToList()'),
       'existing toolbar buttons unchanged');
     // re-render must NOT remove the button (the exact regression concern)
     w.renderNotebookEditor();

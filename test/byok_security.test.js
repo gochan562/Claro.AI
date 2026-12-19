@@ -59,6 +59,12 @@ function makeWindow() {
   w.marked = { parse: (s) => `<p>${s}</p>` };
   w.DOMPurify = { sanitize: (s) => s };
   w.PyodideLocal = { run: async () => ({ ok: true, stdout: '', stderr: '', error: null }) };
+  w.fetch = async (url) => {
+    if (String(url).endsWith('/api/gpu-config')) {
+      return { ok: true, status: 200, json: async () => ({ provider: 'zerogpu' }) };
+    }
+    throw new Error('unexpected fetch before stub: ' + url);
+  };
   w.prompt = () => 'byok-nb';
   w.confirm = () => false;
   // xterm stubs so the GPU terminal captures lines for assertions
@@ -239,7 +245,7 @@ async function main() {
     ]);
     await w2.runCell(cell2.id);
     assert(!calls2.some((c) => c.url.endsWith('/v2/endp0int1d/run')), 'validation errors never switch providers');
-    assert(lines2.some((l) => l.includes('❌')), 'the original ZeroGPU error is displayed');
+    assert(lines2.some((l) => l.includes('Error:')), 'the original ZeroGPU error is displayed');
   });
 
   // ── 7. provider select UI: Auto + connected options + disconnected marker ──

@@ -127,7 +127,7 @@ async function main() {
     w.setActiveNotebook('notebook_2');
     w.renderNotebookEditor(); // must not throw on the garbage entries
     const html = w.document.getElementById('notebook-cells').innerHTML;
-    assert(html.includes('💻 Code'), 'the one valid cell renders');
+    assert(html.includes('<i data-lucide="code"></i> Code'), 'the one valid cell renders');
     // saving must not resurrect garbage into a crash: round-trip again
     w.saveAllNotebooks();
     const savedAfter = JSON.parse(w.localStorage.getItem(REGISTRY_KEY));

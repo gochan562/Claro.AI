@@ -170,7 +170,7 @@ async function main() {
       'code,code,markdown,model,parameter');
     w.renderNotebookEditor();
     const html = w.document.getElementById('notebook-cells').innerHTML;
-    for (const marker of ['💻 Code', '📝 Markdown', '🤖 Model Cell', '🎛️ Parameters']) {
+    for (const marker of ['<i data-lucide="code"></i> Code', '<i data-lucide="file-text"></i> Markdown', '<i data-lucide="bot"></i> Model Cell', '<i data-lucide="sliders-horizontal"></i> Parameters']) {
       assert(html.includes(marker), `cell type label must render: ${marker}`);
     }
     assert(html.includes('Select Model'), 'model picker button must still render');

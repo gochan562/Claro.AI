@@ -14,8 +14,8 @@
 
 const ML_CELL_TYPES = ['dataset', 'split', 'preprocess', 'predictor', 'evaluate', 'predict'];
 const ML_CELL_LABELS = {
-  dataset: '🗂️ Dataset', split: '✂️ Split', preprocess: '🧹 Preprocess',
-  predictor: '🤖 Predictor', evaluate: '📊 Evaluate', predict: '🔮 Predict',
+  dataset: '<i data-lucide="database"></i> Dataset', split: '<i data-lucide="git-branch"></i> Split', preprocess: '<i data-lucide="brush"></i> Preprocess',
+  predictor: '<i data-lucide="git-fork"></i> Predictor', evaluate: '<i data-lucide="bar-chart-3"></i> Evaluate', predict: '<i data-lucide="scan-search"></i> Predict',
 };
 
 function mlEsc(v) {
@@ -237,7 +237,7 @@ function mlReadForm(cellId) {
 
 function mlErrorHtml(cell) {
   if (!cell.ml.error) return '';
-  return `<div class="ml-error">⚠️ ${mlEsc(cell.ml.error)}</div>`;
+  return `<div class="ml-error"><i data-lucide="triangle-alert"></i> ${mlEsc(cell.ml.error)}</div>`;
 }
 
 function mlStatusChip(cell) {
@@ -338,7 +338,7 @@ function mlHfBrowserHtml(cell) {
   const m = cell.ml;
   const ui = mlHfState(cell.id);
   let h = `<div class="ml-row">` +
-    `<input class="ml-input" data-ml-hf="q" value="${mlEsc(ui.q)}" placeholder="🔍 Search datasets..." style="flex:1;min-width:160px"` +
+    `<input class="ml-input" data-ml-hf="q" value="${mlEsc(ui.q)}" aria-label="Search datasets" autocomplete="off" placeholder="Search datasets…" style="flex:1;min-width:160px"` +
     ` onkeydown="if(event.key==='Enter'){event.preventDefault();mlHfSearch(${cell.id},true);}">` +
     `<button class="cell-btn run" onclick="mlHfSearch(${cell.id},true)">Search</button></div>`;
   h += `<div class="ml-row">` +
@@ -346,7 +346,7 @@ function mlHfBrowserHtml(cell) {
     `<label>Language ${mlTextInput('hf_language', ui.language, 'e.g. en', '90px')}</label>` +
     `<label>Sort ${mlSelectHtml('hf_sort', ML_HF_SORTS, ui.sort)}</label></div>`;
   if (ui.searching) h += `<div class="ml-hint">Searching Hugging Face…</div>`;
-  if (ui.error) h += `<div class="ml-error">⚠️ ${mlEsc(ui.error)}</div>`;
+  if (ui.error) h += `<div class="ml-error"><i data-lucide="triangle-alert"></i> ${mlEsc(ui.error)}</div>`;
   if (!ui.searching && !ui.results.length && !ui.error) {
     h += `<div class="ml-hint">Search above, or pick from popular datasets below.</div>`;
   }
@@ -355,8 +355,8 @@ function mlHfBrowserHtml(cell) {
       `<div class="ml-hf-row"><div class="ml-hf-main">` +
       `<div class="ml-hf-id">${mlEsc(d.id)}</div>` +
       (d.description ? `<div class="ml-hf-desc">${mlEsc(d.description.slice(0, 160))}</div>` : '') +
-      `<div class="ml-hf-meta">${d.downloads ? `⬇ ${mlFmtCount(d.downloads)} · ` : ''}` +
-      `${d.likes ? `♡ ${mlFmtCount(d.likes)}` : ''}` +
+      `<div class="ml-hf-meta">${d.downloads ? `<i data-lucide="download"></i> ${mlFmtCount(d.downloads)} · ` : ''}` +
+      `${d.likes ? `<i data-lucide="thumbs-up"></i> ${mlFmtCount(d.likes)}` : ''}` +
       `${(d.tasks || []).slice(0, 3).map((t) => ` <span class="ml-tag">${mlEsc(t)}</span>`).join('')}` +
       `</div></div>` +
       `<button class="cell-btn" onclick="mlHfSelect(${cell.id},'${mlEsc(d.id).replace(/'/g, '&#39;')}')">Select</button></div>`
@@ -1504,8 +1504,8 @@ function buildMlCellElement(cell) {
   div.className = 'notebook-cell ml-cell';
   div.id = `cell-${cell.id}`;
   const label = ML_CELL_LABELS[(cell.ml || {}).kind] || 'ML Cell';
-  const runLabel = cell.ml.kind === 'predictor' ? '▶ Train' :
-    (cell.ml.kind === 'preprocess' ? '▶ Apply' : '▶ Run');
+  const runLabel = cell.ml.kind === 'predictor' ? '<i data-lucide="play"></i> Train' :
+    (cell.ml.kind === 'preprocess' ? '<i data-lucide="play"></i> Apply' : '<i data-lucide="play"></i> Run');
   const header = document.createElement('div');
   header.className = 'cell-header';
   header.innerHTML = `<span class="cell-type">${label}</span>` +
@@ -1561,27 +1561,50 @@ async function mlRunCell(cellId) {
 // ── Experiment tracking panel ──
 let mlPanelSelected = [];
 let mlPanelDetail = null;
+let mlPanelTrigger = null;
 
 function mlEnsurePanel() {
   let panel = document.getElementById('ml-experiments-panel');
   if (panel) return panel;
   panel = document.createElement('div');
   panel.id = 'ml-experiments-panel';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', 'Experiments');
   panel.style.display = 'none';
   document.body.appendChild(panel);
   return panel;
 }
 
-function toggleMlExperiments() {
+function toggleMlExperiments(trigger) {
   const panel = mlEnsurePanel();
   const open = panel.style.display === 'none';
   panel.style.display = open ? '' : 'none';
-  if (open) mlRefreshExperiments();
+  if (open) {
+    mlPanelTrigger = trigger || null;
+    mlRefreshExperiments();
+    const closeBtn = panel.querySelector('.ml-panel-head button');
+    if (closeBtn) closeBtn.focus();
+  } else if (mlPanelTrigger && mlPanelTrigger.isConnected && mlPanelTrigger.getClientRects().length) {
+    mlPanelTrigger.focus();
+  } else {
+    const nav = document.getElementById('nav-experiments');
+    if (nav && nav.getClientRects().length) nav.focus();
+  }
 }
 
 function mlCloseExperiments() {
   const panel = document.getElementById('ml-experiments-panel');
   if (panel) panel.style.display = 'none';
+  if (mlPanelTrigger && mlPanelTrigger.isConnected && mlPanelTrigger.getClientRects().length) {
+    mlPanelTrigger.focus();
+    return;
+  }
+  const toolbar = document.getElementById('experiments-toggle');
+  const nav = document.getElementById('nav-experiments');
+  const target = (toolbar && toolbar.getClientRects().length)
+    ? toolbar
+    : (nav && nav.getClientRects().length ? nav : null);
+  if (target) target.focus();
 }
 
 async function mlRefreshExperiments() {

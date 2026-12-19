@@ -71,10 +71,10 @@ let notebookRegistry = {
     // /api/zerogpu-run payload to GPU-terminal lines (unit-tested in Node).
     // GPU-unavailability is an infrastructure condition: show the friendly
     // retry line instead of the raw backend error. All other failures keep
-    // the existing red ❌ format with the backend code.
+    // the existing red error format with the backend code.
     function formatZeroGpuRunError(data) {
       if (data && data.code === 'gpu_unavailable') {
-        return [{ text: '⚠️ ZeroGPU: GPU unavailable right now. Please try again later.', color: 'yellow' }];
+        return [{ text: 'Error: ZeroGPU unavailable right now. Please try again later.', color: 'yellow' }];
       }
       // Actionable next steps per failure class (the raw server detail is
       // appended where it carries diagnostics, never credentials).
@@ -82,20 +82,20 @@ let notebookRegistry = {
       switch (data && data.code) {
         case 'zerogpu_quota':
         case 'zerogpu_quota_exceeded':
-          return [{ text: '⚠️ ZeroGPU quota/capacity: ' + errText + ' — wait a moment and run again, or pick another provider.', color: 'yellow' }];
+          return [{ text: 'Warning: ZeroGPU quota/capacity: ' + errText + ' — wait a moment and run again, or pick another provider.', color: 'yellow' }];
         case 'zerogpu_timeout':
-          return [{ text: '⚠️ ZeroGPU timeout: ' + errText + ' — try a smaller model or run again.', color: 'yellow' }];
+          return [{ text: 'Error: ZeroGPU timeout: ' + errText + ' — try a smaller model or run again.', color: 'yellow' }];
         case 'huggingface_auth_required':
-          return [{ text: '❌ Hugging Face auth: ' + errText, color: 'red' }];
+          return [{ text: 'Error: Hugging Face auth: ' + errText, color: 'red' }];
         case 'space_api_mismatch':
-          return [{ text: '❌ Space API mismatch: ' + errText, color: 'red' }];
+          return [{ text: 'Error: Space API mismatch: ' + errText, color: 'red' }];
         case 'malformed_response':
-          return [{ text: '❌ ZeroGPU returned a broken response (worker crash?): ' + errText + ' — run again; if it persists, the Space needs attention.', color: 'red' }];
+          return [{ text: 'Error: ZeroGPU returned a broken response (worker crash?): ' + errText + ' — run again; if it persists, the Space needs attention.', color: 'red' }];
         default:
           break;
       }
       const code = data && data.code ? ` (${data.code})` : '';
-      return [{ text: `❌ ZeroGPU${code}: ${(data && data.error) || 'unknown error'}`, color: 'red' }];
+      return [{ text: `Error: ZeroGPU${code}: ${(data && data.error) || 'unknown error'}`, color: 'red' }];
     }
     // [TEST-HOOK:zeroGpuRunErrorFormat:END]
 
@@ -130,18 +130,27 @@ let notebookRegistry = {
     function renderGpuIndicator() {
       const dot     = document.getElementById('gpu-dot');
       const tooltip = document.getElementById('gpu-tooltip');
+      const status  = document.getElementById('gpu-status');
       if (!dot || !tooltip) return;
 
       dot.className = 'gpu-dot ' + gpuStatus.state;
 
       const labels = {
-        'idle':          `⚪ GPU: ${gpuStatus.gpuType} · Idle (connects when you run a cell)`,
-        'checking':      '⏳ Connecting to GPU…',
-        'connected':     `🟢 GPU: ${gpuStatus.gpuType} · Connected`,
-        'disconnected':  `🔴 GPU: ${gpuStatus.gpuType} · Disconnected`,
-        'not-configured': '⚪ GPU not configured'
+        'idle':          `GPU: ${gpuStatus.gpuType} · Idle (connects when you run a cell)`,
+        'checking':      'Connecting to GPU…',
+        'connected':     `GPU: ${gpuStatus.gpuType} · Connected`,
+        'disconnected':  `GPU: ${gpuStatus.gpuType} · Disconnected`,
+        'not-configured': 'GPU not configured'
+      };
+      const statusLabels = {
+        'idle': 'Idle',
+        'checking': 'Connecting',
+        'connected': 'Connected',
+        'disconnected': 'Disconnected',
+        'not-configured': 'Not configured'
       };
       tooltip.textContent = labels[gpuStatus.state] || 'Unknown status';
+      if (status) status.textContent = statusLabels[gpuStatus.state] || 'Unknown';
     }
 
     function loadAllNotebooks() {
@@ -482,8 +491,8 @@ let notebookRegistry = {
       toolbar.innerHTML = `
         <h2 style="flex: 1; margin: 0;">My Notebooks</h2>
         <button class="toolbar-btn run-btn" onclick="createNewNotebook()">+ New Notebook</button>
-        <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)">🔑 Providers</button>
-        <button class="toolbar-btn" onclick="stopActiveGpuRun()" title="Stop the running GPU/BYOK request">⏹ Stop</button>
+        <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)"><i data-lucide="key"></i> Providers</button>
+        <button class="toolbar-btn" onclick="stopActiveGpuRun()" title="Stop the running GPU/BYOK request"><i data-lucide="square"></i> Stop</button>
       `;
 
       const notebooks = notebookRegistry.notebookOrder.map(id => notebookRegistry.notebooks[id]);
@@ -524,34 +533,36 @@ let notebookRegistry = {
 
       const toolbar = document.querySelector('.notebook-toolbar');
       toolbar.innerHTML = `
-        <button class="toolbar-btn" onclick="backToList()">← Back</button>
-        <h2 style="flex: 1; margin: 0; margin-left: 10px;">${notebook.name}</h2>
+        <button class="toolbar-btn" onclick="backToList()"><i data-lucide="arrow-left"></i> Back</button>
+        <h2 style="flex: 1; margin: 0;"><i data-lucide="book-open"></i> ${notebook.name}</h2>
         <div class="add-cell-dropdown" id="add-cell-dropdown-edit">
-          <button class="toolbar-btn" onclick="toggleAddCellMenu('edit')">+ Add Cell ▾</button>
+          <button class="toolbar-btn" onclick="toggleAddCellMenu('edit')"><i data-lucide="plus"></i> Add Cell</button>
           <div class="add-cell-menu" id="add-cell-menu-edit">
-            <div class="add-cell-menu-item" onclick="addCell('code');closeAddCellMenu()"><span class="menu-icon">💻</span><div><div>Code Cell</div><div class="menu-desc">Python executed locally (browser)</div></div></div>
-            <div class="add-cell-menu-item" onclick="addCell('markdown');closeAddCellMenu()"><span class="menu-icon">📝</span><div><div>Markdown Cell</div><div class="menu-desc">Formatted text &amp; notes</div></div></div>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('code');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="code"></i></span><span class="add-cell-menu-text"><span>Code Cell</span><span class="menu-desc">Python executed locally (browser)</span></span></button>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('markdown');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="file-text"></i></span><span class="add-cell-menu-text"><span>Markdown Cell</span><span class="menu-desc">Formatted text &amp; notes</span></span></button>
             <div class="add-cell-menu-sep"></div>
-            <div class="add-cell-menu-item" onclick="addCell('model');closeAddCellMenu()"><span class="menu-icon">🤖</span><div><div>Model Cell</div><div class="menu-desc">Load a Hugging Face model</div></div></div>
-            <div class="add-cell-menu-item" onclick="addCell('parameter');closeAddCellMenu()"><span class="menu-icon">🎛️</span><div><div>Parameter Cell</div><div class="menu-desc">Sliders for model config</div></div></div>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('model');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="bot"></i></span><span class="add-cell-menu-text"><span>Model Cell</span><span class="menu-desc">Load a Hugging Face model</span></span></button>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('parameter');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="sliders-horizontal"></i></span><span class="add-cell-menu-text"><span>Parameter Cell</span><span class="menu-desc">Sliders for model config</span></span></button>
             <div class="add-cell-menu-sep"></div>
-            <div class="add-cell-menu-item" onclick="addCell('dataset');closeAddCellMenu()"><span class="menu-icon">🗂️</span><div><div>Dataset Cell</div><div class="menu-desc">Tabular data for ML experiments</div></div></div>
-            <div class="add-cell-menu-item" onclick="addCell('split');closeAddCellMenu()"><span class="menu-icon">✂️</span><div><div>Split Cell</div><div class="menu-desc">Train/validation/test split</div></div></div>
-            <div class="add-cell-menu-item" onclick="addCell('preprocess');closeAddCellMenu()"><span class="menu-icon">🧹</span><div><div>Preprocess Cell</div><div class="menu-desc">Impute, scale, encode</div></div></div>
-            <div class="add-cell-menu-item" onclick="addCell('predictor');closeAddCellMenu()"><span class="menu-icon">🌳</span><div><div>Predictor Cell</div><div class="menu-desc">Classical sklearn model</div></div></div>
-            <div class="add-cell-menu-item" onclick="addCell('evaluate');closeAddCellMenu()"><span class="menu-icon">📊</span><div><div>Evaluate Cell</div><div class="menu-desc">Metrics and curves</div></div></div>
-            <div class="add-cell-menu-item" onclick="addCell('predict');closeAddCellMenu()"><span class="menu-icon">🔮</span><div><div>Predict Cell</div><div class="menu-desc">Batch predictions + CSV</div></div></div>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('dataset');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="database"></i></span><span class="add-cell-menu-text"><span>Dataset Cell</span><span class="menu-desc">Tabular data for ML experiments</span></span></button>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('split');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="git-branch"></i></span><span class="add-cell-menu-text"><span>Split Cell</span><span class="menu-desc">Train/validation/test split</span></span></button>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('preprocess');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="brush"></i></span><span class="add-cell-menu-text"><span>Preprocess Cell</span><span class="menu-desc">Impute, scale, encode</span></span></button>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('predictor');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="git-fork"></i></span><span class="add-cell-menu-text"><span>Predictor Cell</span><span class="menu-desc">Classical sklearn model</span></span></button>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('evaluate');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="bar-chart-3"></i></span><span class="add-cell-menu-text"><span>Evaluate Cell</span><span class="menu-desc">Metrics and curves</span></span></button>
+            <button type="button" class="add-cell-menu-item" onclick="addCell('predict');closeAddCellMenu()"><span class="menu-icon"><i data-lucide="scan-search"></i></span><span class="add-cell-menu-text"><span>Predict Cell</span><span class="menu-desc">Batch predictions + CSV</span></span></button>
           </div>
         </div>
-        <button class="toolbar-btn run-btn" onclick="runAllCells()">▶ Run All</button>
-        <button class="toolbar-btn" onclick="runMarkdownCells()">▶ Run Markdown</button>
-        <button class="toolbar-btn" onclick="openStorageManager()" title="Inspect and clean ML caches">💾 Storage</button>
-        <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)">🔑 Providers</button>
-        <button class="toolbar-btn" onclick="stopActiveGpuRun()" title="Stop the running GPU/BYOK request">⏹ Stop</button>
-        <button class="toolbar-btn" onclick="toggleMlExperiments()">🧪 Experiments</button>
+        <button class="toolbar-btn run-btn" onclick="runAllCells()"><i data-lucide="play"></i> Run All</button>
+        <button class="toolbar-btn" onclick="runMarkdownCells()"><i data-lucide="play"></i> Run Markdown</button>
+        <button class="toolbar-btn" onclick="openStorageManager()" title="Inspect and clean ML caches"><i data-lucide="hard-drive"></i> Storage</button>
+        <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)"><i data-lucide="key"></i> Providers</button>
+        <button class="toolbar-btn" onclick="stopActiveGpuRun()" title="Stop the running GPU/BYOK request"><i data-lucide="square"></i> Stop</button>
+        <button class="toolbar-btn" id="experiments-toggle" onclick="toggleMlExperiments(this)"><i data-lucide="flask-conical"></i> Experiments</button>
         <div class="gpu-indicator" id="gpu-indicator">
+          <span class="gpu-label">GPU</span>
+          <span class="gpu-status" id="gpu-status" aria-live="polite">Idle</span>
           <span class="gpu-dot idle" id="gpu-dot"></span>
-          <div class="gpu-tooltip" id="gpu-tooltip">⚪ GPU: A10G · Idle (connects when you run a cell)</div>
+          <div class="gpu-tooltip" id="gpu-tooltip">GPU: A10G · Idle (connects when you run a cell)</div>
         </div>
       `;
       renderGpuIndicator();
@@ -632,6 +643,36 @@ let notebookRegistry = {
       if (_openMenuId && !e.target.closest('.add-cell-dropdown')) closeAddCellMenu();
     });
 
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        const activeModal = document.querySelector('.modal.active');
+        if (activeModal) {
+          if (activeModal.id === 'model-picker-modal') closeModelPicker();
+          else if (activeModal.id === 'providers-modal') closeProviderManager();
+          else if (activeModal.id === 'storage-manager-modal') closeStorageManager();
+          return;
+        }
+        closeAddCellMenu();
+        return;
+      }
+
+      if (event.key !== 'Tab') return;
+      const modal = document.querySelector('.modal.active .modal-content');
+      if (!modal) return;
+      const focusables = [...modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+        .filter((element) => !element.disabled && element.offsetParent !== null);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+
     // ── Parameter cell helpers ────────────────────────────────────────────────
     const PARAM_DEFS = {
       generative: [
@@ -674,7 +715,7 @@ let notebookRegistry = {
       viewBar.innerHTML = `
         <div class="param-view-toggle">
           <div class="param-view-tab ${cell.paramView !== 'code' ? 'active' : ''}"
-               onclick="setParamView(${cell.id},'gui')">🎛 GUI</div>
+               onclick="setParamView(${cell.id},'gui')"><i data-lucide="sliders-horizontal"></i> GUI</div>
           <div class="param-view-tab ${cell.paramView === 'code' ? 'active' : ''}"
                onclick="setParamView(${cell.id},'code')">{ } Code</div>
         </div>`;
@@ -702,7 +743,7 @@ let notebookRegistry = {
       const defs = PARAM_DEFS[p.modelType] || PARAM_DEFS.generative;
       const typeButtons = ['generative','classifier'].map(t =>
         `<button class="param-type-btn ${p.modelType === t ? 'active' : ''}"
-                 onclick="setParamModelType(${cell.id},'${t}')">${t === 'generative' ? '✨ Generative' : '🔍 Classifier'}</button>`
+                 onclick="setParamModelType(${cell.id},'${t}')">${t === 'generative' ? '<i data-lucide="sparkles"></i> Generative' : '<i data-lucide="search"></i> Classifier'}</button>`
       ).join('');
 
       const sliders = defs.map(d => {
@@ -975,7 +1016,7 @@ let notebookRegistry = {
             <span style="font-size:10px;background:#1e293b;border:1px solid #334155;border-radius:20px;padding:3px 8px;color:#94a3b8;" id="tr-${cell.id}-summary-method">${effLabel}</span>
           </div>
 
-          <button class="train-customize-toggle ${customizeOpen?'open':''}" id="tr-${cell.id}-customize-toggle" onclick="toggleCustomizeSettings(${cell.id})">${customizeOpen?'▾ Customize settings':'▸ Customize settings'}</button>
+          <button class="train-customize-toggle ${customizeOpen?'open':''}" id="tr-${cell.id}-customize-toggle" onclick="toggleCustomizeSettings(${cell.id})"><i data-lucide="chevron-down"></i> ${customizeOpen?'Customize settings':'Customize settings'}</button>
 
           <div class="train-customize-panel ${customizeOpen?'open':''}" id="tr-${cell.id}-customize-panel">
             <div class="train-customize-grid">
@@ -1021,7 +1062,7 @@ let notebookRegistry = {
               </div>
             </div>
 
-            <button class="train-advanced-toggle ${advancedOpen?'open':''}" id="tr-${cell.id}-advanced-toggle" style="${isLoraEffective ? '' : 'display:none;'}" onclick="toggleAdvancedSettings(${cell.id})">${advancedOpen?'▾ Advanced (LoRA)':'▸ Advanced (LoRA)'}</button>
+            <button class="train-advanced-toggle ${advancedOpen?'open':''}" id="tr-${cell.id}-advanced-toggle" style="${isLoraEffective ? '' : 'display:none;'}" onclick="toggleAdvancedSettings(${cell.id})"><i data-lucide="chevron-down"></i> Advanced (LoRA)</button>
             <div class="train-advanced-panel ${advancedOpen && isLoraEffective?'open':''}" id="tr-${cell.id}-advanced-panel" style="${isLoraEffective ? '' : 'display:none;'}">
               <div style="font-size:11px;color:#64748b;margin-bottom:8px;font-style:italic;">LoRA lets large models learn by updating a much smaller set of parameters.</div>
               <div class="lora-grid">
@@ -1083,10 +1124,10 @@ let notebookRegistry = {
           </div>
 
           <div class="train-start-wrap">
-            <button class="training-btn primary" id="tr-${cell.id}-start" onclick="startTrainingCell(${cell.id})" ${isRunning ? 'disabled' : (valInfo.valid ? '' : 'disabled')}>🚀 Start Training</button>
+            <button class="training-btn primary" id="tr-${cell.id}-start" onclick="startTrainingCell(${cell.id})" ${isRunning ? 'disabled' : (valInfo.valid ? '' : 'disabled')}><i data-lucide="rocket"></i> Start Training</button>
           </div>
           <div style="display:flex;gap:8px;justify-content:center;">
-            <button class="training-btn stop" id="tr-${cell.id}-stop" onclick="showStopConfirm(${cell.id})" ${!isRunning ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}>⏹ Stop</button>
+            <button class="training-btn stop" id="tr-${cell.id}-stop" onclick="showStopConfirm(${cell.id})" ${!isRunning ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}><i data-lucide="square"></i> Stop</button>
           </div>
           <div class="train-stop-confirm" id="tr-${cell.id}-stop-confirm">
             <p><strong>Stop this training run?</strong><br>The current run will be stopped. The resulting model may be incomplete.</p>
@@ -1114,11 +1155,11 @@ let notebookRegistry = {
           </div>
 
           <div id="tr-${cell.id}-complete" style="${t.status==='finished' ? '' : 'display:none;'}">
-            ${t.status==='finished' ? `<div class="training-complete" id="tr-${cell.id}-complete-inner"><h4>✅ Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts...</div></div>` : ''}
+            ${t.status==='finished' ? `<div class="training-complete" id="tr-${cell.id}-complete-inner"><h4><i data-lucide="circle-check-big"></i> Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts...</div></div>` : ''}
           </div>
 
           <div class="test-model-box" id="tr-${cell.id}-test-box" style="${t.status==='finished' ? '' : 'display:none;'}">
-            <h4>🧪 Test your trained model</h4>
+            <h4><i data-lucide="flask-conical"></i> Test your trained model</h4>
             <div class="test-model-identity" id="tr-${cell.id}-test-identity">
               Using your trained model<br>
               <strong>${escapeHtml(String(t.model_id).slice(0,48))} · ${isLoraEffective ? 'LoRA' : 'Full'}${isLoraEffective ? ' <span style="font-weight:normal;color:#94a3b8;">(Base: '+escapeHtml(String(t.model_id).slice(0,32))+')</span>' : ''}</strong><br>
@@ -1135,7 +1176,7 @@ let notebookRegistry = {
           </div>
 
           <div class="training-chart-wrap">
-            <h4>📈 Loss — training vs validation</h4>
+            <h4><i data-lucide="chart-line"></i> Loss — training vs validation</h4>
             <canvas id="tr-${cell.id}-chart" height="180"></canvas>
           </div>
 
@@ -2121,7 +2162,7 @@ let notebookRegistry = {
         if (t.status === 'failed' && t.error) {
           errBox.style.display = '';
           const tail = (t.logs || []).slice(-2).map((line) => escapeHtml(line)).join('<br>').slice(0, 600);
-          errBox.innerHTML = `❌ training_error: ${escapeHtml(t.error)}${String(t.error) === 'training_error' && tail ? '<br><span style="color:#fca5a5;font-size:11px;">' + tail + '</span>' : ''}`;
+          errBox.innerHTML = `Error: training_error: ${escapeHtml(t.error)}${String(t.error) === 'training_error' && tail ? '<br><span style="color:#fca5a5;font-size:11px;">' + tail + '</span>' : ''}`;
         } else {
           errBox.style.display = 'none';
           errBox.innerHTML = '';
@@ -2154,8 +2195,8 @@ let notebookRegistry = {
       if (!container) return;
       container.style.display = '';
       const inner = document.getElementById(`tr-${cellId}-complete-inner`);
-      if (inner) inner.innerHTML = `<h4>✅ Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts for ${escapeHtml(jobId)}...</div>`;
-      else container.innerHTML = `<div class="training-complete"><h4>✅ Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts...</div></div>`;
+      if (inner) inner.innerHTML = `<h4><i data-lucide="circle-check-big"></i> Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts for ${escapeHtml(jobId)}...</div>`;
+      else container.innerHTML = `<div class="training-complete"><h4><i data-lucide="circle-check-big"></i> Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts...</div></div>`;
 
       try {
         const artUrl = new URL(`/api/train/artifacts/${encodeURIComponent(jobId)}`, window.location.href).toString();
@@ -2179,7 +2220,7 @@ let notebookRegistry = {
         } catch(_) {}
 
         let html = `<div class="training-complete" id="tr-${cellId}-complete-inner">`;
-        html += `<h4>✅ Training complete — ${isLora ? 'LoRA' : 'Full'} </h4>`;
+        html += `<h4><i data-lucide="circle-check-big"></i> Training complete — ${isLora ? 'LoRA' : 'Full'} </h4>`;
         html += `<div class="training-complete-row"><span>Model</span><strong>${escapeHtml(data.base_model_id || cell.training.model_id)}</strong></div>`;
         html += `<div class="training-complete-row"><span>Method</span><strong>${isLora ? 'LoRA' : 'Full Fine-tuning'}</strong></div>`;
         if (isLora && trainable) {
@@ -2202,7 +2243,7 @@ let notebookRegistry = {
         container.innerHTML = html;
         container.style.display = '';
       } catch (err) {
-        container.innerHTML = `<div class="training-complete" style="border-color:#dc2626;background:rgba(239,68,68,0.08);"><h4 style="color:#fecaca;">⚠️ Not inference-ready</h4><div style="font-size:12px;color:#fca5a5;white-space:pre-wrap;">${escapeHtml(String(err.message).slice(0,600))}</div></div>`;
+        container.innerHTML = `<div class="training-complete" style="border-color:#dc2626;background:rgba(239,68,68,0.08);"><h4 style="color:#fecaca;"><i data-lucide="triangle-alert"></i> Not inference-ready</h4><div style="font-size:12px;color:#fca5a5;white-space:pre-wrap;">${escapeHtml(String(err.message).slice(0,600))}</div></div>`;
         container.style.display = '';
       }
     }
@@ -2525,7 +2566,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         // log box): with zero prior log frames the log section alone may read
         // as an unexplained failure.
         t.error = err.message || 'Failed to start training';
-        t.logs.push('❌ ' + t.error);
+        t.logs.push('Error: ' + t.error);
         renderTrainingStatus(cellId);
         const logsEl = document.getElementById(`tr-${cellId}-logs`);
         if (logsEl) { logsEl.style.display = ''; logsEl.textContent = t.logs.slice(-40).join('\n'); logsEl.scrollTop = logsEl.scrollHeight; }
@@ -2548,7 +2589,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         });
         if (!res.ok) throw new Error(data.error || 'Stop failed');
         cell.training.status = 'failed';
-        cell.training.logs.push('⏹ Stopped by user');
+        cell.training.logs.push('Stopped by user');
         renderTrainingStatus(cellId);
         updateNotebook();
         if (trainingStreams[cellId]) {
@@ -2584,7 +2625,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         const nb = getActiveNotebook();
         const cell = nb?.cells.find(c => c.id === cellId);
         if (cell && cell.training) {
-          cell.training.logs.push(`❌ EventSource failed: ${e.message} (jobId=${jobId}, href=${window.location.href})`);
+          cell.training.logs.push(`EventSource failed: ${e.message} (jobId=${jobId}, href=${window.location.href})`);
           const logsEl = document.getElementById(`tr-${cellId}-logs`);
           if (logsEl) { logsEl.style.display = ''; logsEl.textContent = cell.training.logs.slice(-40).join('\n'); }
         }
@@ -2654,7 +2695,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
             // A failed job with no prior log frames must still explain itself.
             if (d.error) cell.training.error = d.error;
             if ((d.status || cell.training.status) === 'failed' && !(cell.training.logs || []).length) {
-              cell.training.logs.push(`❌ Training failed${d.error ? ': ' + d.error : ''}${d.message && d.message !== d.error ? ' — ' + d.message : ''}`);
+              cell.training.logs.push(`Training failed${d.error ? ': ' + d.error : ''}${d.message && d.message !== d.error ? ' — ' + d.message : ''}`);
             }
             renderTrainingStatus(cellId);
             const logsEl = document.getElementById(`tr-${cellId}-logs`);
@@ -2723,7 +2764,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
           // Never drop the backend's error (drives the visible error box).
           if (data.error) cell.training.error = data.error;
           if (['failed'].includes(data.status) && !cell.training.logs.length) {
-            cell.training.logs.push(`❌ Training failed${data.error ? ': ' + data.error : ''}`);
+            cell.training.logs.push(`Training failed${data.error ? ': ' + data.error : ''}`);
             const logsEl = document.getElementById(`tr-${cellId}-logs`);
             if (logsEl) { logsEl.style.display = ''; logsEl.textContent = cell.training.logs.slice(-40).join('\n'); }
           }
@@ -2889,10 +2930,10 @@ print(f"Loaded trained model from {MODEL_DIR}")
       div.className = 'notebook-cell';
       div.id = `cell-${cell.id}`;
 
-      const typeLabel = cell.type === 'model'     ? '🤖 Model Cell' :
-                       cell.type === 'markdown'  ? '📝 Markdown'   :
-                       cell.type === 'parameter' ? '🎛️ Parameters' :
-                       cell.type === 'training'  ? '🏋️ Training Cell' : '💻 Code';
+      const typeLabel = cell.type === 'model'     ? '<i data-lucide="bot"></i> Model Cell' :
+                       cell.type === 'markdown'  ? '<i data-lucide="file-text"></i> Markdown'   :
+                       cell.type === 'parameter' ? '<i data-lucide="sliders-horizontal"></i> Parameters' :
+                       cell.type === 'training'  ? '<i data-lucide="dumbbell"></i> Training Cell' : '<i data-lucide="code"></i> Code';
 
       const header = document.createElement('div');
       header.className = 'cell-header';
@@ -2911,8 +2952,8 @@ print(f"Loaded trained model from {MODEL_DIR}")
         header.innerHTML = `
           <span class="cell-type">${typeLabel}</span>
           <div class="cell-controls">
-            <button class="cell-btn run" onclick="startTrainingCell(${cell.id})" ${isRunning ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}>▶ Start Training</button>
-            <button class="cell-btn" style="background:#dc2626;color:white;" onclick="showStopConfirm(${cell.id})" ${!isRunning ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}>⏹ Stop</button>
+            <button class="cell-btn run" onclick="startTrainingCell(${cell.id})" ${isRunning ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}><i data-lucide="play"></i> Start Training</button>
+            <button class="cell-btn" style="background:#dc2626;color:white;" onclick="showStopConfirm(${cell.id})" ${!isRunning ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}><i data-lucide="square"></i> Stop</button>
             <button class="cell-btn delete" onclick="deleteCell(${cell.id})">Delete</button>
           </div>
         `;
@@ -2922,7 +2963,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
           <div class="cell-controls">
             ${cell.type === 'model' ? '<button class="cell-btn" onclick="openModelPicker(' + cell.id + ')">Select Model</button>' : ''}
             ${cell.type === 'model' ? providerSelectHtml(cell) : ''}
-            ${cell.type !== 'parameter' ? `<button class="cell-btn run" onclick="runCell(${cell.id})">▶ Run</button>` : ''}
+            ${cell.type !== 'parameter' ? `<button class="cell-btn run" onclick="runCell(${cell.id})"><i data-lucide="play"></i> Run</button>` : ''}
             <button class="cell-btn delete" onclick="deleteCell(${cell.id})">Delete</button>
           </div>
         `;
@@ -2936,7 +2977,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         const notice = document.createElement('div');
         notice.className = 'cell-input';
         notice.innerHTML =
-          '<p style="color:#94a3b8;margin:8px 0;">🏋️ Fine-tuning is temporarily unavailable. ' +
+          '<p style="color:#94a3b8;margin:8px 0;">Fine-tuning is temporarily unavailable. ' +
           'This cell\'s configuration has been preserved and will be available again ' +
           'when the feature returns.</p>';
         div.appendChild(notice);
@@ -3010,6 +3051,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
 
       const cellElement = document.getElementById(`cell-${cellId}`);
       if (!cellElement) return;
+      cellElement.classList.remove('has-error');
       cellElement.classList.add('running');
       cell.status = 'running';
 
@@ -3030,7 +3072,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
           const outDiv = document.createElement('div');
           outDiv.className = 'cell-output';
           const pre = document.createElement('pre');
-          pre.textContent = `✅ Parameters ready:\n\n${cell.content}`;
+          pre.textContent = `Parameters ready:\n\n${cell.content}`;
           outDiv.appendChild(pre);
           cellElement.appendChild(outDiv);
           updateNotebook();
@@ -3050,14 +3092,14 @@ print(f"Loaded trained model from {MODEL_DIR}")
           // remote GPU provider — only AI/model cells use a remote backend.
           const interimDiv = document.createElement('div');
           interimDiv.className = 'cell-output';
-          interimDiv.innerHTML = '<pre>🐍 Running Python locally…</pre>';
+          interimDiv.innerHTML = '<pre>Running Python locally…</pre>';
           const existingLocal = cellElement.querySelector('.cell-output');
           if (existingLocal) existingLocal.remove();
           cellElement.appendChild(interimDiv);
           try {
             const result = await window.PyodideLocal.run(cell.content || '');
             output = result.ok
-              ? ((result.stdout || '') + (result.stderr ? '\n' + result.stderr : '')).trimEnd() || '✅ Executed successfully (no output)'
+              ? ((result.stdout || '') + (result.stderr ? '\n' + result.stderr : '')).trimEnd() || 'Executed successfully (no output)'
               : (result.stdout || '') + (result.stderr ? '\n' + result.stderr : '') + result.error;
             hasError = !result.ok;
             cell.outputFormat = hasError ? 'error' : 'text';
@@ -3086,7 +3128,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
             // Show interim
             const _interim = document.createElement('div');
             _interim.className = 'cell-output';
-            _interim.innerHTML = `<pre>⏳ Running trained inference (job ${_trainedJobId})...</pre>`;
+            _interim.innerHTML = `<pre>Running trained inference (job ${_trainedJobId})...</pre>`;
             const _existing = cellElement.querySelector('.cell-output');
             if (_existing) _existing.remove();
             cellElement.appendChild(_interim);
@@ -3127,14 +3169,14 @@ print(f"Loaded trained model from {MODEL_DIR}")
             // for very long cells.
             const interimDiv = document.createElement('div');
             interimDiv.className = 'cell-output';
-            interimDiv.innerHTML = '<pre>⏳ Streaming from Modal GPU…  (cold start may take ~20 s) — watch the GPU Console below</pre>';
+            interimDiv.innerHTML = '<pre>Streaming from Modal GPU… (cold start may take ~20 s) — watch the GPU Console below</pre>';
             const existing = cellElement.querySelector('.cell-output');
             if (existing) existing.remove();
             cellElement.appendChild(interimDiv);
 
             try {
               const result = await streamCellToTerminal(executionCode);
-              output   = result.text || (result.ok ? '✅ Executed successfully (no output)' : 'No output captured.');
+              output   = result.text || (result.ok ? 'Executed successfully (no output)' : 'No output captured.');
               hasError = !result.ok;
               cell.outputFormat = result.ok ? 'text' : 'error';
             } catch (err) {
@@ -3154,6 +3196,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
       cell.output = output;
       cell.status = 'idle';
       cellElement.classList.remove('running');
+      cellElement.classList.toggle('has-error', hasError);
 
       const existingOutput = cellElement.querySelector('.cell-output');
       if (existingOutput) {
@@ -3344,10 +3387,28 @@ print(f"Loaded trained model from {MODEL_DIR}")
       return kept;
     }
 
+    let modalOpener = null;
+
+    function rememberModalOpener() {
+      modalOpener = document.activeElement;
+    }
+
+    function focusModalClose(modal) {
+      const closeButton = modal.querySelector('.close-modal');
+      if (closeButton) closeButton.focus();
+    }
+
+    function restoreModalFocus() {
+      if (modalOpener && document.contains(modalOpener)) modalOpener.focus();
+      modalOpener = null;
+    }
+
     function openModelPicker(cellId) {
       uiState.currentModelCellId = cellId;
       const modal = document.getElementById('model-picker-modal');
+      rememberModalOpener();
       modal.classList.add('active');
+      focusModalClose(modal);
 
       if (hfModels.length === 0) {
         loadHFModels(true);
@@ -3366,6 +3427,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
     function closeModelPicker() {
       const modal = document.getElementById('model-picker-modal');
       modal.classList.remove('active');
+      restoreModalFocus();
       uiState.currentModelCellId = null;
     }
 
@@ -3489,9 +3551,9 @@ print(f"Loaded trained model from {MODEL_DIR}")
             <h4>${model.id}</h4>
             <p style="color:#64748b;font-size:12px;margin:2px 0 4px;">
               ${model.pipeline_tag || 'General'} &nbsp;•&nbsp;
-              ⬇️ ${(model.downloads || 0).toLocaleString()} &nbsp;•&nbsp;
-              👍 ${(model.likes || 0).toLocaleString()}
-              ${updated ? `&nbsp;•&nbsp; 🕒 ${updated}` : ''}
+              <i data-lucide="download"></i> ${(model.downloads || 0).toLocaleString()} &nbsp;•&nbsp;
+              <i data-lucide="thumbs-up"></i> ${(model.likes || 0).toLocaleString()}
+              ${updated ? `&nbsp;•&nbsp; <i data-lucide="clock"></i> ${updated}` : ''}
             </p>
             <div style="margin-bottom:6px;">${tagsHtml}</div>
             <button class="select-model-btn" onclick='selectModel(${safeModel})'>Select</button>
@@ -3524,7 +3586,9 @@ print(f"Loaded trained model from {MODEL_DIR}")
     async function openStorageManager() {
       const modal = document.getElementById('storage-manager-modal');
       if (!modal) return;
+      rememberModalOpener();
       modal.classList.add('active');
+      focusModalClose(modal);
       storagePendingCategory = null;
       document.getElementById('storage-confirm').style.display = 'none';
       document.getElementById('storage-result').innerHTML = '';
@@ -3534,6 +3598,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
     function closeStorageManager() {
       const modal = document.getElementById('storage-manager-modal');
       if (modal) modal.classList.remove('active');
+      restoreModalFocus();
       storagePendingCategory = null;
     }
 
@@ -3574,7 +3639,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
 
       const warnBox = document.getElementById('storage-warning');
       if (t.warning && t.warning_reason) {
-        warnBox.textContent = `⚠️ ${t.warning_reason}. Consider cleaning caches below.`;
+        warnBox.textContent = `Warning: ${t.warning_reason}. Consider cleaning caches below.`;
         warnBox.style.display = '';
       } else {
         warnBox.style.display = 'none';
@@ -3639,7 +3704,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         `<strong>Category:</strong> ${info.title.replace('?', '')}<br>` +
         `<strong>Estimated space to free:</strong> ${sizeText}<br>` +
         `<strong>What will be deleted:</strong> ${info.what}<br>` +
-        `<span style="color:#fbbf24;">⚠️ ${info.warning}</span>${protectedNote}`;
+        `<span style="color:#fbbf24;"><i data-lucide="triangle-alert"></i> ${info.warning}</span>${protectedNote}`;
       document.getElementById('storage-confirm').style.display = '';
     }
 
@@ -3668,7 +3733,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         const skipped = (data.skipped || []).length;
         const failed = (data.errors || []).length;
-        resultEl.innerHTML = `<span style="color:#34d399;">✅ Cleaned ${data.removed_count} item(s), reclaimed ${storageFmt(data.freed_bytes)}.</span>` +
+        resultEl.innerHTML = `<span style="color:#34d399;"><i data-lucide="circle-check-big"></i> Cleaned ${data.removed_count} item(s), reclaimed ${storageFmt(data.freed_bytes)}.</span>` +
           (skipped ? ` <span style="color:#fbbf24;">${skipped} protected item(s) skipped.</span>` : '') +
           (failed ? ` <span style="color:#f87171;">${failed} item(s) failed — see server log.</span>` : '');
         storagePendingCategory = null;
@@ -3677,7 +3742,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
       } catch (err) {
         // Failed cleanup: error shown, NO success message, stats refreshed so
         // the numbers stay truthful about any partial state.
-        resultEl.innerHTML = `<span style="color:#f87171;">❌ Cleanup failed: ${escapeHtml(String(err.message))}</span>`;
+        resultEl.innerHTML = `<span style="color:#f87171;"><i data-lucide="circle-x"></i> Cleanup failed: ${escapeHtml(String(err.message))}</span>`;
         await refreshStorageStats().catch(() => {});
       } finally {
         storageBusy = false;
@@ -4501,6 +4566,11 @@ print(f"Loaded {loaded_class} on {DEVICE}")
           item.classList.remove('active');
         });
         li.classList.add('active');
+        document.querySelectorAll('#main-nav li[data-tab] .nav-item').forEach(function(button) {
+          button.removeAttribute('aria-current');
+        });
+        const activeButton = li.querySelector('.nav-item');
+        if (activeButton) activeButton.setAttribute('aria-current', 'page');
 
         // kick off content load
         if (tab === 'hf-updates') loadHFUpdates();
@@ -4579,16 +4649,16 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       const url   = `https://huggingface.co/datasets/${d.id}`;
       const tags  = (d.tags || []).slice(0, 3).map(t => `<span class="hfu-badge">${t}</span>`).join(' ');
       return `<div class="model-card" style="display:flex;gap:14px;align-items:flex-start;">
-        <div style="font-size:1.6rem;line-height:1;">🗂️</div>
+        <span style="display:inline-flex;width:1.6rem;height:1.6rem;align-items:center;justify-content:center;flex-shrink:0;"><i data-lucide="database"></i></span>
         <div style="flex:1;min-width:0;">
           <div style="font-weight:600;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
             <a href="${url}" target="_blank" style="color:#93c5fd;text-decoration:none;">${d.id}</a>
           </div>
           <div style="font-size:0.78rem;color:#94a3b8;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
             ${tags}
-            <span>⬇️ ${dl}</span>
-            <span>👍 ${likes}</span>
-            ${ago ? `<span>🕒 ${ago}</span>` : ''}
+            <span><i data-lucide="download"></i> ${dl}</span>
+            <span><i data-lucide="thumbs-up"></i> ${likes}</span>
+            ${ago ? `<span><i data-lucide="clock"></i> ${ago}</span>` : ''}
           </div>
         </div>
       </div>`;
@@ -4621,20 +4691,20 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       hfuLoaded[tab] = true;
       const panel = document.getElementById(`hfu-${tab}`);
       if (!panel) return;
-      panel.innerHTML = '<div class="hfu-loading">⏳ Fetching from Hugging Face…</div>';
+      panel.innerHTML = '<div class="hfu-loading"><i data-lucide="loader-2"></i> Fetching from Hugging Face…</div>';
 
       try {
         if (tab === 'trending') {
           const r = await fetch('https://huggingface.co/api/models?limit=20&full=false');
           if (!r.ok) throw new Error(r.status);
           const models = await r.json();
-          panel.innerHTML = models.length ? models.map(m => modelCard(m, '🔥')).join('') : '<div class="hfu-loading">No results.</div>';
+          panel.innerHTML = models.length ? models.map(m => modelCard(m, '<i data-lucide="flame"></i>')).join('') : '<div class="hfu-loading">No results.</div>';
 
         } else if (tab === 'new-models') {
           const r = await fetch('https://huggingface.co/api/models?sort=createdAt&direction=-1&limit=20&full=false');
           if (!r.ok) throw new Error(r.status);
           const models = await r.json();
-          panel.innerHTML = models.length ? models.map(m => modelCard(m, '✨')).join('') : '<div class="hfu-loading">No results.</div>';
+          panel.innerHTML = models.length ? models.map(m => modelCard(m, '<i data-lucide="sparkles"></i>')).join('') : '<div class="hfu-loading">No results.</div>';
 
         } else if (tab === 'spaces') {
           const r = await fetch('https://huggingface.co/api/spaces?sort=lastModified&direction=-1&limit=20&full=false');
@@ -4680,7 +4750,7 @@ print(f"Loaded {loaded_class} on {DEVICE}")
           <div class="hfu-card-title"><a href="${escapeHtml(url)}" target="_blank">${escapeHtml(id)}</a></div>
           <div class="hfu-card-meta">
             <span class="hfu-badge">${escapeHtml(task)}</span>
-            ⬇️ ${dl} &nbsp;👍 ${likes} ${ago ? `&nbsp;🕒 ${ago}` : ''}
+            <i data-lucide="download"></i> ${dl} &nbsp;<i data-lucide="thumbs-up"></i> ${likes} ${ago ? `&nbsp;<i data-lucide="clock"></i> ${ago}` : ''}
           </div>
         </div>
       </div>`;
@@ -4692,10 +4762,10 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       const ago   = s.lastModified ? timeAgo(s.lastModified) : '';
       const sdk   = s.sdk || '';
       return `<div class="hfu-card" style="flex-direction:column;gap:6px;">
-        <div class="hfu-card-title">🚀 <a href="${escapeHtml(url)}" target="_blank">${escapeHtml(id)}</a></div>
+        <div class="hfu-card-title"><i data-lucide="rocket"></i> <a href="${escapeHtml(url)}" target="_blank">${escapeHtml(id)}</a></div>
         <div class="hfu-card-meta">
           ${sdk ? `<span class="hfu-badge">${escapeHtml(sdk)}</span>` : ''}
-          👍 ${(s.likes||0).toLocaleString()} ${ago ? `&nbsp;🕒 ${ago}` : ''}
+          <i data-lucide="thumbs-up"></i> ${(s.likes||0).toLocaleString()} ${ago ? `&nbsp;<i data-lucide="clock"></i> ${ago}` : ''}
         </div>
       </div>`;
     }
@@ -4705,10 +4775,10 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       const url   = `https://huggingface.co/datasets/${id}`;
       const ago   = d.lastModified ? timeAgo(d.lastModified) : '';
       return `<div class="hfu-card" style="flex-direction:column;gap:6px;">
-        <div class="hfu-card-title">📦 <a href="${escapeHtml(url)}" target="_blank">${escapeHtml(id)}</a></div>
+        <div class="hfu-card-title"><i data-lucide="package"></i> <a href="${escapeHtml(url)}" target="_blank">${escapeHtml(id)}</a></div>
         <div class="hfu-card-meta">
-          ⬇️ ${(d.downloads||0).toLocaleString()} &nbsp;👍 ${(d.likes||0).toLocaleString()}
-          ${ago ? `&nbsp;🕒 ${ago}` : ''}
+          <i data-lucide="download"></i> ${(d.downloads||0).toLocaleString()} &nbsp;<i data-lucide="thumbs-up"></i> ${(d.likes||0).toLocaleString()}
+          ${ago ? `&nbsp;<i data-lucide="clock"></i> ${ago}` : ''}
         </div>
       </div>`;
     }
@@ -4721,7 +4791,7 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       const clean   = desc.replace(/<[^>]+>/g, '').slice(0, 160);
       const date    = pubDate ? new Date(pubDate).toLocaleDateString() : '';
       return `<div class="hfu-card">
-        <div class="hfu-card-icon">📰</div>
+        <div class="hfu-card-icon"><i data-lucide="newspaper"></i></div>
         <div class="hfu-card-body">
           <div class="hfu-card-title"><a href="${escapeHtml(link)}" target="_blank">${escapeHtml(title)}</a></div>
           <div class="hfu-card-meta">${escapeHtml(date)}</div>
@@ -4952,7 +5022,7 @@ function buildTaskAwareInputs(internalTask, fields) {
       }
 
       if (!modelId) {
-        writeGpuLine('❌ No model id resolved for this cell — pick a model in the picker first.', 'red');
+        writeGpuLine('Error: No model id resolved for this cell — pick a model in the picker first.', 'red');
         setGpuState('disconnected');
         return null;
       }
@@ -4962,7 +5032,7 @@ function buildTaskAwareInputs(internalTask, fields) {
       // routed to generic text generation, and no default prompt is injected.
       const resolved = resolveInternalTask(task);
       if (!resolved.internal || !resolved.supported) {
-        writeGpuLine(`❌ Task "${task}" is not supported by ZeroGPU inference.`, 'red');
+        writeGpuLine(`Error: Task "${task}" is not supported by ZeroGPU inference.`, 'red');
         writeGpuLine('   Supported: text generation, summarization, embeddings,', 'gray');
         writeGpuLine('   sentence similarity, classification, question answering, translation.', 'gray');
         writeGpuLine("   Other tasks still run locally via the cell's Python.", 'gray');
@@ -4972,7 +5042,7 @@ function buildTaskAwareInputs(internalTask, fields) {
       const fields = parseInferenceInputs(inferenceContent);
       const built = buildTaskAwareInputs(resolved.internal, fields);
       if (built.error) {
-        writeGpuLine(`❌ ${built.error}`, 'red');
+        writeGpuLine(`Error: ${built.error}`, 'red');
         setGpuState('disconnected');
         return null;
       }
@@ -4985,18 +5055,18 @@ function buildTaskAwareInputs(internalTask, fields) {
       const selectedProvider = resolveCellProviderId(notebook, cell);
       if (selectedProvider) {
         if (!(window.Byok && window.Byok.get(selectedProvider))) {
-          writeGpuLine('❌ The selected GPU provider is not connected. Session credentials are memory-only — reconnect it under 🔑 Providers, or set the cell back to Auto / ZeroGPU.', 'red');
+          writeGpuLine('Error: The selected GPU provider is not connected. Session credentials are memory-only — reconnect it under Providers, or set the cell back to Auto / ZeroGPU.', 'red');
           setGpuState('disconnected');
           return null;
         }
         return runCellViaByok(cell, { modelId, task, inputs }, selectedProvider, false);
       }
 
-      writeGpuLine(`↗ POST /api/zerogpu-run  model=${modelId}  task=${task} (${resolved.internal})` +
+      writeGpuLine(`POST /api/zerogpu-run  model=${modelId}  task=${task} (${resolved.internal})` +
         (inputs.max_new_tokens ? `  max_new_tokens=${inputs.max_new_tokens}` : '') +
         (inputs.prompt_format && inputs.prompt_format !== 'auto' ? `  prompt_format=${inputs.prompt_format}` : ''), 'gray');
       if (inputs.max_new_tokens > ZEROGPU_MAX_NEW_TOKENS) {
-        writeGpuLine(`⚠️ max_new_tokens=${inputs.max_new_tokens} exceeds the hard limit of ${ZEROGPU_MAX_NEW_TOKENS} — the server will reject this with a validation error. Lower it in the inference cell.`, 'yellow');
+        writeGpuLine(`Warning: max_new_tokens=${inputs.max_new_tokens} exceeds the hard limit of ${ZEROGPU_MAX_NEW_TOKENS} — the server will reject this with a validation error. Lower it in the inference cell.`, 'yellow');
       }
       if (inputs.prompt) {
         writeGpuLine(`  input: ${inputs.prompt.length > 60 ? inputs.prompt.slice(0, 60) + '…' : inputs.prompt}`);
@@ -5036,7 +5106,7 @@ function buildTaskAwareInputs(internalTask, fields) {
             const fallbackId = window.Byok.firstCapable(task);
             if (fallbackId) {
               const fp = window.Byok.get(fallbackId);
-              writeGpuLine(`♻ ZeroGPU unavailable (${errCode}) — falling back to your provider "${fp ? fp.name : fallbackId}". Set the cell's provider explicitly to disable fallback.`, 'yellow');
+              writeGpuLine(`Warning: ZeroGPU unavailable (${errCode}) — falling back to your provider "${fp ? fp.name : fallbackId}". Set the cell's provider explicitly to disable fallback.`, 'yellow');
               return runCellViaByok(cell, { modelId, task, inputs }, fallbackId, true);
             }
           }
@@ -5046,11 +5116,11 @@ function buildTaskAwareInputs(internalTask, fields) {
         if (text) {
           for (const line of text.split('\n')) writeGpuLine(line);
         }
-        writeGpuLine('✔ Done.', 'green');
-        return text || '✅ Executed successfully (no output)';
+        writeGpuLine('Done.', 'green');
+        return text || 'Executed successfully (no output)';
       } catch (err) {
         setGpuState('disconnected');
-        writeGpuLine(`❌ Network error: ${err.message}`, 'red');
+        writeGpuLine(`Error: Network error: ${err.message}`, 'red');
         return null;
       }
     }
@@ -5064,7 +5134,7 @@ function buildTaskAwareInputs(internalTask, fields) {
       initGpuTerminal();
 
       if ((code || '').length > STREAM_CODE_LENGTH_LIMIT) {
-        writeGpuLine('⚠️ Code is long, falling back to standard (non-streamed) execution…', 'yellow');
+        writeGpuLine('Warning: Code is long, falling back to standard (non-streamed) execution…', 'yellow');
         return runCellViaJson(code);
       }
 
@@ -5108,7 +5178,7 @@ function buildTaskAwareInputs(internalTask, fields) {
               ok = data.ok !== false;
               if (data.message) writeGpuLine(data.message, ok ? 'gray' : 'red');
             }
-            writeGpuLine(ok ? '✔ Done.' : '✖ Finished with errors.', ok ? 'green' : 'red');
+            writeGpuLine(ok ? 'Done.' : 'Finished with errors.', ok ? 'green' : 'red');
             finish(ok);
             return;
           }
@@ -5131,7 +5201,7 @@ function buildTaskAwareInputs(internalTask, fields) {
               const err = await res.json();
               if (err && err.error) msg = err.error;
             } catch {}
-            writeGpuLine(`❌ ${msg}`, 'red');
+            writeGpuLine(`Error: ${msg}`, 'red');
             finish(false);
             return;
           }
@@ -5152,12 +5222,12 @@ function buildTaskAwareInputs(internalTask, fields) {
             }
           }
           if (!settled) {
-            writeGpuLine('❌ Connection to GPU stream lost.', 'red');
+            writeGpuLine('Error: Connection to GPU stream lost.', 'red');
             finish(false);
           }
         }).catch((err) => {
           if (settled || (err && err.name === 'AbortError')) return;
-          writeGpuLine('❌ Connection to GPU stream lost.', 'red');
+          writeGpuLine('Error: Connection to GPU stream lost.', 'red');
           finish(false);
         });
       });
@@ -5185,11 +5255,11 @@ function buildTaskAwareInputs(internalTask, fields) {
         }
         const text = data.output?.trim() || '';
         if (text) writeGpuLine(text);
-        writeGpuLine('✔ Done.', 'green');
+        writeGpuLine('Done.', 'green');
         return { ok: true, text };
       } catch (err) {
         setGpuState('disconnected');
-        writeGpuLine(`❌ Network error: ${err.message}`, 'red');
+        writeGpuLine(`Error: Network error: ${err.message}`, 'red');
         return { ok: false, text: `Network error: ${err.message}` };
       }
     }
@@ -5219,14 +5289,14 @@ function buildTaskAwareInputs(internalTask, fields) {
 
     function providerSelectHtml(cell) {
       const selected = (cell.modelInfo && cell.modelInfo.providerId) || 'auto';
-      const opts = [`<option value="auto" ${selected === 'auto' ? 'selected' : ''}>⚡ Auto / ZeroGPU</option>`];
+      const opts = [`<option value="auto" ${selected === 'auto' ? 'selected' : ''}>Auto / ZeroGPU</option>`];
       const byok = (window.Byok && window.Byok.list()) || [];
       for (const p of byok) {
         const label = `${p.name} (${p.type === 'runpod' ? 'RunPod' : 'OpenAI-compat'})${p.verified ? '' : ' · unverified'}`;
         opts.push(`<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${escapeHtml(label)}</option>`);
       }
       if (selected !== 'auto' && !byok.some((p) => p.id === selected)) {
-        opts.push(`<option value="${escapeHtml(selected)}" selected>⚠ provider disconnected</option>`);
+        opts.push(`<option value="${escapeHtml(selected)}" selected>provider disconnected</option>`);
       }
       return `<select class="cell-btn provider-select" style="max-width:170px;" onchange="setCellProvider(${cell.id}, this.value)" title="Execution provider for this model cell">${opts.join('')}</select>`;
     }
@@ -5240,7 +5310,7 @@ function buildTaskAwareInputs(internalTask, fields) {
       updateNotebook();
     }
 
-    // The in-flight BYOK request's AbortController — aborted by ⏹ Stop.
+    // The in-flight BYOK request's AbortController — aborted by Stop.
     let activeByokRun = null;
 
     async function runCellViaByok(cell, prepared, providerId, isFallback) {
@@ -5248,7 +5318,7 @@ function buildTaskAwareInputs(internalTask, fields) {
       const pname = info ? info.name : providerId;
       const controller = new AbortController();
       activeByokRun = { controller, provider: pname };
-      writeGpuLine(`↗ Executing via ${isFallback ? 'fallback provider ' : ''}${pname}${info ? ` (${info.type})` : ''}  model=${prepared.modelId}  task=${prepared.task}   (⏹ Stop aborts this request)`, 'gray');
+      writeGpuLine(`Executing via ${isFallback ? 'fallback provider ' : ''}${pname}${info ? ` (${info.type})` : ''}  model=${prepared.modelId}  task=${prepared.task}   (Stop aborts this request)`, 'gray');
       setGpuState('checking');
       try {
         const result = await window.Byok.execute(
@@ -5258,14 +5328,14 @@ function buildTaskAwareInputs(internalTask, fields) {
         );
         const text = (result.output || '').trim();
         if (text) for (const line of text.split('\n')) writeGpuLine(line);
-        writeGpuLine('✔ Done.', 'green');
+        writeGpuLine('Done.', 'green');
         setGpuState('connected');
-        return text || '✅ Executed successfully (no output)';
+        return text || 'Executed successfully (no output)';
       } catch (err) {
         setGpuState('disconnected');
         const code = err && err.code ? err.code : 'byok_provider_error';
         const cancelled = code === 'byok_cancelled';
-        writeGpuLine(`${cancelled ? '⏹' : '❌'} ${pname}: ${err && err.message ? err.message : String(err)}`, cancelled ? 'yellow' : 'red');
+        writeGpuLine(`${cancelled ? 'Stopped' : 'Error'} ${pname}: ${err && err.message ? err.message : String(err)}`, cancelled ? 'yellow' : 'red');
         writeGpuLine(`   (error code: ${code})`, 'gray');
         return null;
       } finally {
@@ -5273,19 +5343,19 @@ function buildTaskAwareInputs(internalTask, fields) {
       }
     }
 
-    // Toolbar ⏹ Stop: aborts the in-flight BYOK request (RunPod jobs also get
+    // Toolbar Stop: aborts the in-flight BYOK request (RunPod jobs also get
     // a provider-side /cancel) and closes any Modal SSE stream.
     function stopActiveGpuRun() {
       let stopped = false;
       if (activeByokRun) {
         activeByokRun.controller.abort();
-        writeGpuLine('⏹ Stop requested — cancelling the BYOK request…', 'yellow');
+        writeGpuLine('Stop requested — cancelling the BYOK request…', 'yellow');
         stopped = true;
       }
       if (activeStream) {
         activeStream.close();
         activeStream = null;
-        writeGpuLine('⏹ GPU stream closed.', 'yellow');
+        writeGpuLine('GPU stream closed.', 'yellow');
         stopped = true;
       }
       return stopped;
@@ -5295,7 +5365,9 @@ function buildTaskAwareInputs(internalTask, fields) {
     function openProviderManager() {
       const modal = document.getElementById('providers-modal');
       if (!modal) return;
+      rememberModalOpener();
       modal.classList.add('active');
+      focusModalClose(modal);
       renderProviderForm();
       renderProviderList();
       const el = document.getElementById('provider-test-result');
@@ -5305,6 +5377,7 @@ function buildTaskAwareInputs(internalTask, fields) {
     function closeProviderManager() {
       const modal = document.getElementById('providers-modal');
       if (modal) modal.classList.remove('active');
+      restoreModalFocus();
     }
 
     function renderProviderForm() {
@@ -5314,7 +5387,7 @@ function buildTaskAwareInputs(internalTask, fields) {
       if (!form) return;
       const input = (id, label, placeholder, pwd) =>
         `<div style="margin-bottom:6px;"><label style="font-size:12px;color:#94a3b8;display:block;">${label}</label>` +
-        `<input id="${id}" type="${pwd ? 'password' : 'text'}" placeholder="${placeholder}" autocomplete="off" ` +
+        `<input id="${id}" name="${id}" type="${pwd ? 'password' : 'text'}" placeholder="${placeholder}" autocomplete="${pwd ? 'new-password' : 'off'}" ` +
         `style="width:100%;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:6px 8px;font-size:12.5px;" /></div>`;
       if (type === 'runpod') {
         form.innerHTML =
@@ -5346,7 +5419,7 @@ function buildTaskAwareInputs(internalTask, fields) {
       let headers;
       if (type === 'openai' && val('provider-headers')) {
         try { headers = JSON.parse(val('provider-headers')); } catch (e) {
-          resultEl.innerHTML = '<span style="color:#f87171;">✖ Additional headers must be valid JSON.</span>';
+          resultEl.innerHTML = '<span style="color:#f87171;"><i data-lucide="circle-x"></i> Additional headers must be valid JSON.</span>';
           return;
         }
       }
@@ -5359,9 +5432,14 @@ function buildTaskAwareInputs(internalTask, fields) {
         headers,
       };
       resultEl.innerHTML = '<span style="color:#60a5fa;">Testing connection…</span>';
+      const actionBtn = document.querySelector('#provider-form button.cell-btn.run');
+      if (actionBtn) {
+        actionBtn.disabled = true;
+        actionBtn.textContent = 'Testing…';
+      }
       try {
         const res = await window.Byok.connect(type, cfg);
-        resultEl.innerHTML = `<span style="color:#22c55e;">✔ Connected${res.verified ? '' : ' (UNVERIFIED — see note)'}.</span> <span style="color:#94a3b8;">${escapeHtml(res.detail)}</span>`;
+        resultEl.innerHTML = `<span style="color:#22c55e;"><i data-lucide="circle-check"></i> Connected${res.verified ? '' : ' (UNVERIFIED — see note)'}.</span> <span style="color:#94a3b8;">${escapeHtml(res.detail)}</span>`;
         renderProviderForm(); // clears the form — the key is not kept in inputs
         renderProviderList();
         renderNotebookEditor(); // refresh provider selects on model cells
@@ -5369,7 +5447,11 @@ function buildTaskAwareInputs(internalTask, fields) {
         const fields = err && err.fields
           ? '<div style="color:#fbbf24;font-size:12px;">' + Object.entries(err.fields).map(([k, v]) => `${k}: ${escapeHtml(v)}`).join('<br>') + '</div>'
           : '';
-        resultEl.innerHTML = `<span style="color:#f87171;">✖ ${escapeHtml(err.message || String(err))}</span>${fields}`;
+        resultEl.innerHTML = `<span style="color:#f87171;"><i data-lucide="circle-x"></i> ${escapeHtml(err.message || String(err))}</span>${fields}`;
+        if (actionBtn) {
+          actionBtn.disabled = false;
+          actionBtn.textContent = 'Test & Connect';
+        }
       }
     }
 
@@ -5384,7 +5466,7 @@ function buildTaskAwareInputs(internalTask, fields) {
       listEl.innerHTML = items.map((p) => `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border:1px solid #1e293b;border-radius:8px;margin-bottom:6px;background:#0b1220;">
           <div>
-            <div style="font-size:13px;color:#e2e8f0;">${p.verified ? '🟢' : '🟡'} ${escapeHtml(p.name)} <span style="color:#64748b;font-size:11.5px;">· ${escapeHtml(p.detail)}</span></div>
+            <div style="font-size:13px;color:#e2e8f0;">${p.verified ? '<i data-lucide="circle-check"></i>' : '<i data-lucide="circle-alert"></i>'} ${escapeHtml(p.name)} <span style="color:#64748b;font-size:11.5px;">· ${escapeHtml(p.detail)}</span></div>
           </div>
           <div style="display:flex;gap:6px;">
             <button class="cell-btn" onclick="retestProviderById('${p.id}')">Test</button>
@@ -5395,14 +5477,17 @@ function buildTaskAwareInputs(internalTask, fields) {
 
     async function retestProviderById(id) {
       const resultEl = document.getElementById('provider-test-result');
+      const listBtns = document.querySelectorAll('#provider-list .cell-btn');
+      listBtns.forEach((button) => { button.disabled = true; });
       if (resultEl) resultEl.innerHTML = '<span style="color:#60a5fa;">Testing connection…</span>';
       try {
         const r = await window.Byok.testProvider(id);
-        if (resultEl) resultEl.innerHTML = `<span style="color:#22c55e;">✔ ${escapeHtml(r.detail)}</span>`;
+        if (resultEl) resultEl.innerHTML = `<span style="color:#22c55e;"><i data-lucide="circle-check"></i> ${escapeHtml(r.detail)}</span>`;
         renderProviderList();
         renderNotebookEditor();
       } catch (err) {
-        if (resultEl) resultEl.innerHTML = `<span style="color:#f87171;">✖ ${escapeHtml(err.message || String(err))}</span>`;
+        if (resultEl) resultEl.innerHTML = `<span style="color:#f87171;"><i data-lucide="circle-x"></i> ${escapeHtml(err.message || String(err))}</span>`;
+        listBtns.forEach((button) => { button.disabled = false; });
         renderProviderList();
         renderNotebookEditor();
       }

@@ -397,23 +397,23 @@ function getCompatibilityInfo(t) {
 
   // Known incompatible
   if (isImageTask && hasTextDataset) {
-    return { status: 'error', code: 'dataset_task_mismatch', message: '\u274C These settings don\'t work together. Image classification needs an image dataset.', fix: 'Choose an image dataset like cifar10 or switch task to Text classification.' , fixAction: 'switch_to_text'};
+    return { status: 'error', code: 'dataset_task_mismatch', message: 'These settings don\'t work together. Image classification needs an image dataset.', fix: 'Choose an image dataset like cifar10 or switch task to Text classification.' , fixAction: 'switch_to_text'};
   }
   if (isTextTask && hasImageDataset) {
-    return { status: 'error', code: 'dataset_task_mismatch', message: '\u274C These settings don\'t work together. Text tasks need a text dataset.', fix: 'Choose a text dataset like stanfordnlp/imdb or switch task to Image classification.', fixAction: 'switch_to_image'};
+    return { status: 'error', code: 'dataset_task_mismatch', message: 'These settings don\'t work together. Text tasks need a text dataset.', fix: 'Choose a text dataset like stanfordnlp/imdb or switch task to Image classification.', fixAction: 'switch_to_image'};
   }
   if (isImageTask && hasTextModel && !hasVisionModel) {
-    return { status: 'error', code: 'model_task_mismatch', message: '\u274C This model looks like a text model, but the task is Image classification.', fix: 'Try a vision model like google/vit-base-patch16-224 or switch task.', fixAction: 'suggest_vision_model'};
+    return { status: 'error', code: 'model_task_mismatch', message: 'This model looks like a text model, but the task is Image classification.', fix: 'Try a vision model like google/vit-base-patch16-224 or switch task.', fixAction: 'suggest_vision_model'};
   }
   if (isTextTask && hasVisionModel && !hasTextModel) {
-    return { status: 'error', code: 'model_task_mismatch', message: '\u274C This model looks like a vision model, but the task is a text task.', fix: 'Try a text model like distilbert-base-uncased or switch task to Image classification.', fixAction: 'suggest_text_model'};
+    return { status: 'error', code: 'model_task_mismatch', message: 'This model looks like a vision model, but the task is a text task.', fix: 'Try a text model like distilbert-base-uncased or switch task to Image classification.', fixAction: 'suggest_text_model'};
   }
 
   // If we have no strong signal, say compatibility will be checked
   if (!hasTextDataset && !hasImageDataset && !hasTextModel && !hasVisionModel) {
     return { status: 'unknown', message: 'Compatibility will be checked when training starts.' };
   }
-  return { status: 'ok', message: '\u2713 Configuration looks good' };
+  return { status: 'ok', message: 'Configuration looks good' };
 }
 
 function translateBackendError(errMsg, code) {

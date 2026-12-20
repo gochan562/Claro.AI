@@ -40,14 +40,25 @@ let notebookRegistry = {
 
       gpuTerminal = new Terminal({
         convertEol: true,
-        fontFamily: "'Consolas', 'Monaco', monospace",
+        fontFamily: "'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace",
         fontSize: 13,
         cursorBlink: true,
         theme: {
-          background: '#0b0f1a',
-          foreground: '#e2e8f0',
-          cursor: '#60a5fa',
-          selectionBackground: '#334155'
+          background: '#1E1E1E',
+          foreground: '#CCCCCC',
+          cursor: '#4DAAFC',
+          cursorAccent: '#1E1E1E',
+          selectionBackground: '#264F78',
+          black: '#1E1E1E',
+          red: '#F4877F',
+          green: '#6CC48F',
+          yellow: '#E2B55A',
+          blue: '#4DAAFC',
+          magenta: '#D7A8C4',
+          cyan: '#4EC9B0',
+          white: '#D4D4D4',
+          brightBlack: '#8A8A8A',
+          brightWhite: '#FFFFFF'
         }
       });
 
@@ -490,7 +501,7 @@ let notebookRegistry = {
       
       toolbar.innerHTML = `
         <h2 style="flex: 1; margin: 0;">My Notebooks</h2>
-        <button class="toolbar-btn run-btn" onclick="createNewNotebook()">+ New Notebook</button>
+        <button class="toolbar-btn run-btn" onclick="createNewNotebook()"><i data-lucide="plus"></i> New Notebook</button>
         <button class="toolbar-btn" onclick="openProviderManager()" title="Connect your own GPU providers (BYOK)"><i data-lucide="key"></i> Providers</button>
         <button class="toolbar-btn" onclick="stopActiveGpuRun()" title="Stop the running GPU/BYOK request"><i data-lucide="square"></i> Stop</button>
       `;
@@ -499,7 +510,7 @@ let notebookRegistry = {
       
       if (notebooks.length === 0) {
         container.innerHTML = `
-          <div style="text-align: center; padding: 60px 20px; color: #94a3b8;">
+          <div style="text-align: center; padding: 60px 20px; color: var(--text-muted);">
             <p style="font-size: 18px; margin-bottom: 20px;">No notebooks yet</p>
             <button class="toolbar-btn run-btn" onclick="createNewNotebook()">Create Your First Notebook</button>
           </div>
@@ -965,7 +976,7 @@ let notebookRegistry = {
       wrap.innerHTML = `
         <div class="train-beginner-grid">
           <div>
-            <div class="train-header-title"><span class="icon">\uD83E\uDDE0</span> Train Model</div>
+            <div class="train-header-title"><i data-lucide="dumbbell"></i> Train Model</div>
             <div class="train-subtitle">Fine-tune a model on your dataset — start with the basics, then customize.</div>
           </div>
 
@@ -1015,7 +1026,7 @@ let notebookRegistry = {
 
           <div class="train-summary-strip" id="tr-${cell.id}-summary-strip">
             <span>Training: <strong id="tr-${cell.id}-summary-text">${summaryText}</strong></span>
-            <span style="font-size:10px;background:#1e293b;border:1px solid #334155;border-radius:20px;padding:3px 8px;color:#94a3b8;" id="tr-${cell.id}-summary-method">${effLabel}</span>
+            <span style="font-size:10px;background:var(--rule);border:1px solid var(--rule-strong);border-radius:20px;padding:3px 8px;color:var(--text-muted);" id="tr-${cell.id}-summary-method">${effLabel}</span>
           </div>
 
           <button class="train-customize-toggle ${customizeOpen?'open':''}" id="tr-${cell.id}-customize-toggle" onclick="toggleCustomizeSettings(${cell.id})"><i data-lucide="chevron-down"></i> ${customizeOpen?'Customize settings':'Customize settings'}</button>
@@ -1066,7 +1077,7 @@ let notebookRegistry = {
 
             <button class="train-advanced-toggle ${advancedOpen?'open':''}" id="tr-${cell.id}-advanced-toggle" style="${isLoraEffective ? '' : 'display:none;'}" onclick="toggleAdvancedSettings(${cell.id})"><i data-lucide="chevron-down"></i> Advanced (LoRA)</button>
             <div class="train-advanced-panel ${advancedOpen && isLoraEffective?'open':''}" id="tr-${cell.id}-advanced-panel" style="${isLoraEffective ? '' : 'display:none;'}">
-              <div style="font-size:11px;color:#64748b;margin-bottom:8px;font-style:italic;">LoRA lets large models learn by updating a much smaller set of parameters.</div>
+              <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px;font-style:italic;">LoRA lets large models learn by updating a much smaller set of parameters.</div>
               <div class="lora-grid">
                 <div class="training-field">
                   <label>LoRA rank (r)</label>
@@ -1095,7 +1106,7 @@ let notebookRegistry = {
 
           <div class="train-compat-box ${compatInfo.status}" id="tr-${cell.id}-compat" style="${compatInfo.status==='ok' || compatInfo.status==='error' || compatInfo.status==='unknown' ? '' : 'display:none;'}">
             <div id="tr-${cell.id}-compat-text">${compatInfo.message || ''}</div>
-            ${compatInfo.status==='error' && compatInfo.fix ? `<button class="train-compat-fix" id="tr-${cell.id}-compat-fix" onclick="fixCompatibility(${cell.id})">Fix automatically</button><div style="font-size:11px;color:#64748b;margin-top:4px;">${compatInfo.fix}</div>` : ''}
+            ${compatInfo.status==='error' && compatInfo.fix ? `<button class="train-compat-fix" id="tr-${cell.id}-compat-fix" onclick="fixCompatibility(${cell.id})">Fix automatically</button><div style="font-size:11px;color:var(--text-muted);margin-top:4px;">${compatInfo.fix}</div>` : ''}
           </div>
 
           <div class="train-preview-box" id="tr-${cell.id}-preview">
@@ -1111,7 +1122,7 @@ let notebookRegistry = {
               <span class="train-preview-label">Max steps</span><span class="train-preview-value" id="tr-${cell.id}-pv-maxsteps">${preview.maxSteps}</span>
             </div>
             <div class="train-preview-divider"></div>
-            <div style="font-size:11px;color:#64748b;" id="tr-${cell.id}-pv-advwrap">Advanced details: <span style="font-family:monospace;" id="tr-${cell.id}-pv-adv">${preview.advancedDetails}</span></div>
+            <div style="font-size:11px;color:var(--text-muted);" id="tr-${cell.id}-pv-advwrap">Advanced details: <span style="font-family:var(--font-mono);" id="tr-${cell.id}-pv-adv">${preview.advancedDetails}</span></div>
             <div class="train-preview-divider"></div>
             <div class="train-preview-grid">
               <span class="train-preview-label">Estimated steps</span><span class="train-preview-value" id="tr-${cell.id}-pv-steps">${preview.estimatedSteps}</span>
@@ -1121,7 +1132,7 @@ let notebookRegistry = {
           </div>
 
           <div class="train-validation-box ${valInfo.valid ? 'good' : 'error'}" id="tr-${cell.id}-validation">
-            <span id="tr-${cell.id}-validation-icon">${valInfo.valid ? '\u2713' : '\u274C'}</span>
+            <span id="tr-${cell.id}-validation-icon" class="val-icon" aria-hidden="true"></span>
             <span id="tr-${cell.id}-validation-text">${valInfo.valid ? 'Configuration looks good' : Object.values(valInfo.errors)[0] || 'Check the highlighted fields.'}</span>
           </div>
 
@@ -1142,9 +1153,9 @@ let notebookRegistry = {
           <div class="training-status-row" id="tr-${cell.id}-statusrow" style="justify-content:center;">
             <span class="training-status-badge ${t.status}" id="tr-${cell.id}-badge">${t.status}</span>
             <span class="training-gpu-badge"><span class="training-gpu-dot ${t.status}" id="tr-${cell.id}-gpudot"></span><span id="tr-${cell.id}-gputext">${t.progress?.gpu_status || 'idle'}</span></span>
-            ${t.job_id ? `<span style="font-size:11px;color:#64748b;font-family:monospace;">${t.job_id}</span>` : ''}
+            ${t.job_id ? `<span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">${t.job_id}</span>` : ''}
           </div>
-          ${t.status==='failed' && t.error ? `<div id="tr-${cell.id}-errorbox" style="background:rgba(239,68,68,0.12);border:1px solid #dc2626;border-radius:8px;padding:10px 12px;color:#fecaca;font-size:12px;font-family:Consolas,monospace;white-space:pre-wrap;word-break:break-word;">${escHtml((typeof TrainingUI!=='undefined'&&TrainingUI.translateBackendError) ? TrainingUI.translateBackendError(t.error) : t.error)}<br><span style="color:#fca5a5;font-size:11px;">${(t.logs||[]).slice(-2).map(escHtml).join('<br>').slice(0,600)}</span><div style="margin-top:8px;"><a href="#" onclick="event.preventDefault(); toggleTrainingLogs(${cell.id})" style="color:#60a5fa;font-size:11px;">Training Logs</a></div></div>` : `<div id="tr-${cell.id}-errorbox" style="display:none;"></div>`}
+          ${t.status==='failed' && t.error ? `<div id="tr-${cell.id}-errorbox" style="background:var(--danger-soft);border:1px solid var(--danger);border-radius:8px;padding:10px 12px;color:var(--danger-text);font-size:12px;font-family:var(--font-mono);white-space:pre-wrap;word-break:break-word;">${escHtml((typeof TrainingUI!=='undefined'&&TrainingUI.translateBackendError) ? TrainingUI.translateBackendError(t.error) : t.error)}<br><span style="color:var(--danger-text);font-size:11px;">${(t.logs||[]).slice(-2).map(escHtml).join('<br>').slice(0,600)}</span><div style="margin-top:8px;"><a href="#" onclick="event.preventDefault(); toggleTrainingLogs(${cell.id})" style="color:var(--accent-text);font-size:11px;">Training Logs</a></div></div>` : `<div id="tr-${cell.id}-errorbox" style="display:none;"></div>`}
 
           <div class="training-metrics-grid" id="tr-${cell.id}-metrics">
             <div class="training-metric-card"><div class="training-metric-label">Epoch</div><div class="training-metric-value" id="tr-${cell.id}-epoch">${t.progress?.current_epoch ?? 0}</div></div>
@@ -1157,21 +1168,21 @@ let notebookRegistry = {
           </div>
 
           <div id="tr-${cell.id}-complete" style="${t.status==='finished' ? '' : 'display:none;'}">
-            ${t.status==='finished' ? `<div class="training-complete" id="tr-${cell.id}-complete-inner"><h4><i data-lucide="circle-check-big"></i> Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts...</div></div>` : ''}
+            ${t.status==='finished' ? `<div class="training-complete" id="tr-${cell.id}-complete-inner"><h4><i data-lucide="circle-check-big"></i> Training complete</h4><div style="font-size:12px;color:var(--text-muted);">Loading artifacts...</div></div>` : ''}
           </div>
 
           <div class="test-model-box" id="tr-${cell.id}-test-box" style="${t.status==='finished' ? '' : 'display:none;'}">
             <h4><i data-lucide="flask-conical"></i> Test your trained model</h4>
             <div class="test-model-identity" id="tr-${cell.id}-test-identity">
               Using your trained model<br>
-              <strong>${escapeHtml(String(t.model_id).slice(0,48))} · ${isLoraEffective ? 'LoRA' : 'Full'}${isLoraEffective ? ' <span style="font-weight:normal;color:#94a3b8;">(Base: '+escapeHtml(String(t.model_id).slice(0,32))+')</span>' : ''}</strong><br>
-              <span style="font-size:11px;color:#64748b;">Task: ${escapeHtml(t.task_type)}</span>
+              <strong>${escapeHtml(String(t.model_id).slice(0,48))} · ${isLoraEffective ? 'LoRA' : 'Full'}${isLoraEffective ? ' <span style="font-weight:normal;color:var(--text-muted);">(Base: '+escapeHtml(String(t.model_id).slice(0,32))+')</span>' : ''}</strong><br>
+              <span style="font-size:11px;color:var(--text-muted);">Task: ${escapeHtml(t.task_type)}</span>
             </div>
             <div id="tr-${cell.id}-test-input-area"></div>
             <div style="margin-top:10px; display:flex; gap:8px; align-items:center;">
               <button class="test-run-btn" id="tr-${cell.id}-run-test" onclick="runTestModel(${cell.id})">Run Test</button>
               <button class="test-clear-btn" id="tr-${cell.id}-clear-test" onclick="clearTestModel(${cell.id})" style="display:none;">Clear</button>
-              <span id="tr-${cell.id}-test-loading" style="font-size:12px;color:#f59e0b;display:none;">Testing trained model…</span>
+              <span id="tr-${cell.id}-test-loading" style="font-size:12px;color:var(--warning);display:none;">Testing trained model…</span>
             </div>
             <div class="test-error-box" id="tr-${cell.id}-test-error" style="display:none;"></div>
             <div class="test-result-box" id="tr-${cell.id}-test-result" style="display:none;"></div>
@@ -1183,7 +1194,7 @@ let notebookRegistry = {
           </div>
 
           <div class="training-logs" id="tr-${cell.id}-logs" style="${t.logs && t.logs.length ? '' : 'display:none;'}">${(t.logs || []).slice(-40).map(escHtml).join('\n')}</div>
-          <div style="font-size:11px;color:#475569;margin-top:-8px;display:${t.logs && t.logs.length ? 'block' : 'none'};" id="tr-${cell.id}-logs-toggle"><a href="#" onclick="event.preventDefault(); toggleTrainingLogs(${cell.id})" style="color:#64748b;">Training Logs</a> — click to expand/collapse</div>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:-8px;display:${t.logs && t.logs.length ? 'block' : 'none'};" id="tr-${cell.id}-logs-toggle"><a href="#" onclick="event.preventDefault(); toggleTrainingLogs(${cell.id})" style="color:var(--text-muted);">Training Logs</a> — click to expand/collapse</div>
         </div>
       `;
 
@@ -1218,12 +1229,12 @@ let notebookRegistry = {
           panel.classList.add('open');
           panel.style.display = '';
           toggle.classList.add('open');
-          toggle.textContent = '\u25BE Customize settings';
+          toggle.textContent = 'Customize settings';
         } else {
           panel.classList.remove('open');
           panel.style.display = 'none';
           toggle.classList.remove('open');
-          toggle.textContent = '\u25B8 Customize settings';
+          toggle.textContent = 'Customize settings';
         }
       }
       // also sync advanced visibility based on effective method
@@ -1243,12 +1254,12 @@ let notebookRegistry = {
           panel.classList.add('open');
           panel.style.display = '';
           toggle.classList.add('open');
-          toggle.textContent = '\u25BE Advanced (LoRA)';
+          toggle.textContent = 'Advanced (LoRA)';
         } else {
           panel.classList.remove('open');
           panel.style.display = 'none';
           toggle.classList.remove('open');
-          toggle.textContent = '\u25B8 Advanced (LoRA)';
+          toggle.textContent = 'Advanced (LoRA)';
         }
       }
     }
@@ -1350,15 +1361,15 @@ let notebookRegistry = {
       if (valBox && valText && valIcon) {
         if (validation.valid && compat.status !== 'error') {
           valBox.className = 'train-validation-box good';
-          valIcon.textContent = '\u2713';
+          valIcon.textContent = '';
           valText.textContent = compat.status === 'unknown' ? 'Configuration looks good' : (compat.message || 'Configuration looks good');
         } else if (compat.status === 'error') {
           valBox.className = 'train-validation-box error';
-          valIcon.textContent = '\u274C';
+          valIcon.textContent = '';
           valText.textContent = compat.message;
         } else {
           valBox.className = 'train-validation-box error';
-          valIcon.textContent = '\u274C';
+          valIcon.textContent = '';
           const firstErr = Object.values(validation.errors)[0];
           valText.textContent = firstErr || 'Check the highlighted fields.';
         }
@@ -1578,7 +1589,7 @@ let notebookRegistry = {
           <textarea class="test-textarea" id="tr-${cellId}-test-input" rows="3" placeholder="${getTestPlaceholder(task)}" oninput="updateTestInput(${cellId}, this.value)">${(t.testInput || '').replace(/</g,'&lt;')}</textarea>
           <div style="margin-top:8px; display:flex; align-items:center; gap:8px;">
             <span class="test-input-label" style="margin:0;">Max new tokens</span>
-            <input type="number" min="1" max="512" value="${t.testMaxTokens}" style="width:80px; padding:6px; background:#0a101f; border:1px solid #334155; border-radius:6px; color:#e2e8f0;" oninput="updateTestMaxTokens(${cellId}, this.value)" />
+            <input type="number" min="1" max="512" value="${t.testMaxTokens}" style="width:80px; padding:6px; background:var(--paper); border:1px solid var(--rule-strong); border-radius:6px; color:var(--text-primary);" oninput="updateTestMaxTokens(${cellId}, this.value)" />
           </div>
         `;
       } else if (task === 'token-classification') {
@@ -1654,7 +1665,7 @@ let notebookRegistry = {
     }
     function handleTestImageFile(cellId, file) {
       if (!file.type.startsWith('image/')) {
-        showTestError(cellId, '\u274C Please select an image file.');
+        showTestError(cellId, 'Please select an image file.');
         return;
       }
       const reader = new FileReader();
@@ -1723,9 +1734,9 @@ let notebookRegistry = {
       };
       const renderClassificationScores = (pred) => {
         const predR = resolveLabel(pred);
-        let out = `<div class="test-result-main">${escapeHtml(predR.display)} <span style="font-size:12px;color:#94a3b8;">${(pred.score*100).toFixed(1)}%</span></div>`;
+        let out = `<div class="test-result-main">${escapeHtml(predR.display)} <span style="font-size:12px;color:var(--text-muted);">${(pred.score*100).toFixed(1)}%</span></div>`;
         if (predR.display !== predR.raw) {
-          out += `<div style="font-size:11px;color:#64748b;margin-top:4px;">Raw label: ${escapeHtml(predR.raw)}</div>`;
+          out += `<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Raw label: ${escapeHtml(predR.raw)}</div>`;
         }
         out += '<div class="test-result-scores">';
         for (const s of data.scores.slice(0,5)) {
@@ -1749,10 +1760,10 @@ let notebookRegistry = {
         }
         html += '</table>';
         if (data.entities && data.entities.length) {
-          html += '<div style="margin-top:8px; font-size:11px; color:#64748b;">Entities: ' + data.entities.map(e => `${escapeHtml(e.token)}:${escapeHtml(e.label)}`).join(', ') + '</div>';
+          html += '<div style="margin-top:8px; font-size:11px; color:var(--text-muted);">Entities: ' + data.entities.map(e => `${escapeHtml(e.token)}:${escapeHtml(e.label)}`).join(', ') + '</div>';
         }
       } else if (task === 'text-generation' || data.output !== undefined) {
-        html += `<div class="test-result-main" style="font-size:13px; font-weight:500; white-space:pre-wrap; background:#0a101f; border:1px solid #1e293b; border-radius:8px; padding:10px;">${escapeHtml(data.output)}</div>`;
+        html += `<div class="test-result-main" style="font-size:13px; font-weight:500; white-space:pre-wrap; background:var(--paper); border:1px solid var(--rule); border-radius:8px; padding:10px;">${escapeHtml(data.output)}</div>`;
       } else {
         html += `<div class="test-result-main" style="font-size:13px; white-space:pre-wrap;">${escapeHtml(data.output || JSON.stringify(data))}</div>`;
       }
@@ -1786,11 +1797,11 @@ let notebookRegistry = {
       if (!cell || !cell.training) return;
       const t = cell.training;
       if (t.status !== 'finished' || !t.job_id) {
-        showTestError(cellId, '\u274C Training not finished yet.');
+        showTestError(cellId, 'Training not finished yet.');
         return;
       }
       if (!t.task_type) {
-        showTestError(cellId, '\u274C Unknown task type.');
+        showTestError(cellId, 'Unknown task type.');
         return;
       }
       const runBtn = document.getElementById(`tr-${cellId}-run-test`);
@@ -1804,7 +1815,7 @@ let notebookRegistry = {
       let imageB64 = null;
       if (t.task_type === 'image-classification') {
         if (!t.testImageData) {
-          showTestError(cellId, '\u274C Please select an image first.');
+          showTestError(cellId, 'Please select an image first.');
           return;
         }
         imageB64 = t.testImageData;
@@ -1813,7 +1824,7 @@ let notebookRegistry = {
         const inputEl = document.getElementById(`tr-${cellId}-test-input`);
         const val = inputEl ? inputEl.value.trim() : (t.testInput || '').trim();
         if (!val) {
-          showTestError(cellId, '\u274C Please enter some input.');
+          showTestError(cellId, 'Please enter some input.');
           return;
         }
         prompt = val;
@@ -1855,13 +1866,13 @@ let notebookRegistry = {
           let friendly = msg;
           const low = String(msg).toLowerCase();
           if (low.includes('artifact') || low.includes('job not finished') || low.includes('missing')) {
-            friendly = '\u274C Could not load the trained model.\nThe saved training artifact may be missing.';
+            friendly = 'Could not load the trained model.\nThe saved training artifact may be missing.';
           } else if (low.includes('task') || low.includes('cannot perform')) {
-            friendly = '\u274C This trained model cannot perform this task.';
+            friendly = 'This trained model cannot perform this task.';
           } else if (low.includes('not found') || low.includes('invalid job')) {
-            friendly = '\u274C Could not find the trained model. Try retraining.';
+            friendly = 'Could not find the trained model. Try retraining.';
           } else {
-            friendly = '\u274C Inference failed.\nCheck the training logs for more information.\n' + String(msg).slice(0,400);
+            friendly = 'Inference failed.\nCheck the training logs for more information.\n' + String(msg).slice(0,400);
           }
           throw new Error(friendly);
         }
@@ -1875,7 +1886,7 @@ let notebookRegistry = {
         const msg = err.message || String(err);
         // Do not expose raw traceback in main UI; show friendly
         if (msg.includes('Traceback') || msg.includes('File \"')) {
-          showTestError(cellId, '\u274C Inference failed.\nCheck the training logs for more information.');
+          showTestError(cellId, 'Inference failed.\nCheck the training logs for more information.');
           console.error('[TEST-MODEL] raw error', err);
         } else {
           showTestError(cellId, msg);
@@ -2005,8 +2016,8 @@ let notebookRegistry = {
             {
               label: 'Training Loss',
               data: trainData,
-              borderColor: '#22c55e',
-              backgroundColor: 'rgba(34,197,94,0.08)',
+              borderColor: '#2E7D32',
+              backgroundColor: 'rgba(46,125,50,0.08)',
               tension: 0.3,
               pointRadius: 0,
               borderWidth: 2,
@@ -2015,11 +2026,11 @@ let notebookRegistry = {
             {
               label: 'Validation Loss',
               data: evalData,
-              borderColor: '#60a5fa',
-              backgroundColor: 'rgba(96,165,250,0.08)',
+              borderColor: '#005FB8',
+              backgroundColor: 'rgba(0,95,184,0.08)',
               tension: 0.3,
               pointRadius: 2,
-              pointBackgroundColor: '#60a5fa',
+              pointBackgroundColor: '#005FB8',
               borderWidth: 2,
               spanGaps: true,
             }
@@ -2031,18 +2042,18 @@ let notebookRegistry = {
           animation: false,
           interaction: { intersect: false, mode: 'index' },
           plugins: {
-            legend: { labels: { color: '#94a3b8', font: { size: 11 }, boxWidth: 14 } },
+            legend: { labels: { color: '#6A6A6A', font: { size: 11 }, boxWidth: 14 } },
           },
           scales: {
             x: {
-              title: { display: true, text: 'Steps', color: '#64748b', font: { size: 11 } },
-              ticks: { color: '#64748b', maxTicksLimit: 8 },
-              grid: { color: 'rgba(51,65,85,0.4)' },
+              title: { display: true, text: 'Steps', color: '#6A6A6A', font: { size: 11 } },
+              ticks: { color: '#6A6A6A', maxTicksLimit: 8 },
+              grid: { color: 'rgba(128,128,128,0.18)' },
             },
             y: {
-              title: { display: true, text: 'Loss', color: '#64748b', font: { size: 11 } },
-              ticks: { color: '#64748b' },
-              grid: { color: 'rgba(51,65,85,0.4)' },
+              title: { display: true, text: 'Loss', color: '#6A6A6A', font: { size: 11 } },
+              ticks: { color: '#6A6A6A' },
+              grid: { color: 'rgba(128,128,128,0.18)' },
             }
           }
         }
@@ -2140,7 +2151,7 @@ let notebookRegistry = {
               const ident = document.getElementById(`tr-${cellId}-test-identity`);
               if (ident) {
                 const eff = getEffectiveMethod(t);
-                ident.innerHTML = `Using your trained model<br><strong>${escapeHtml(String(t.model_id).slice(0,48))} \u00b7 ${eff==='lora'?'LoRA':'Full'}${eff==='lora' ? ' <span style="font-weight:normal;color:#94a3b8;">(Base: '+escapeHtml(String(t.model_id).slice(0,32))+')</span>' : ''}</strong><br><span style="font-size:11px;color:#64748b;">Task: ${escapeHtml(t.task_type)}</span>`;
+                ident.innerHTML = `Using your trained model<br><strong>${escapeHtml(String(t.model_id).slice(0,48))} \u00b7 ${eff==='lora'?'LoRA':'Full'}${eff==='lora' ? ' <span style="font-weight:normal;color:var(--text-muted);">(Base: '+escapeHtml(String(t.model_id).slice(0,32))+')</span>' : ''}</strong><br><span style="font-size:11px;color:var(--text-muted);">Task: ${escapeHtml(t.task_type)}</span>`;
               }
             }
           } else {
@@ -2164,7 +2175,7 @@ let notebookRegistry = {
         if (t.status === 'failed' && t.error) {
           errBox.style.display = '';
           const tail = (t.logs || []).slice(-2).map((line) => escapeHtml(line)).join('<br>').slice(0, 600);
-          errBox.innerHTML = `Error: training_error: ${escapeHtml(t.error)}${String(t.error) === 'training_error' && tail ? '<br><span style="color:#fca5a5;font-size:11px;">' + tail + '</span>' : ''}`;
+          errBox.innerHTML = `Error: training_error: ${escapeHtml(t.error)}${String(t.error) === 'training_error' && tail ? '<br><span style="color:var(--danger-text);font-size:11px;">' + tail + '</span>' : ''}`;
         } else {
           errBox.style.display = 'none';
           errBox.innerHTML = '';
@@ -2197,8 +2208,8 @@ let notebookRegistry = {
       if (!container) return;
       container.style.display = '';
       const inner = document.getElementById(`tr-${cellId}-complete-inner`);
-      if (inner) inner.innerHTML = `<h4><i data-lucide="circle-check-big"></i> Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts for ${escapeHtml(jobId)}...</div>`;
-      else container.innerHTML = `<div class="training-complete"><h4><i data-lucide="circle-check-big"></i> Training complete</h4><div style="font-size:12px;color:#94a3b8;">Loading artifacts...</div></div>`;
+      if (inner) inner.innerHTML = `<h4><i data-lucide="circle-check-big"></i> Training complete</h4><div style="font-size:12px;color:var(--text-muted);">Loading artifacts for ${escapeHtml(jobId)}...</div>`;
+      else container.innerHTML = `<div class="training-complete"><h4><i data-lucide="circle-check-big"></i> Training complete</h4><div style="font-size:12px;color:var(--text-muted);">Loading artifacts...</div></div>`;
 
       try {
         const artUrl = new URL(`/api/train/artifacts/${encodeURIComponent(jobId)}`, window.location.href).toString();
@@ -2245,7 +2256,7 @@ let notebookRegistry = {
         container.innerHTML = html;
         container.style.display = '';
       } catch (err) {
-        container.innerHTML = `<div class="training-complete" style="border-color:#dc2626;background:rgba(239,68,68,0.08);"><h4 style="color:#fecaca;"><i data-lucide="triangle-alert"></i> Not inference-ready</h4><div style="font-size:12px;color:#fca5a5;white-space:pre-wrap;">${escapeHtml(String(err.message).slice(0,600))}</div></div>`;
+        container.innerHTML = `<div class="training-complete" style="border-color:var(--danger);background:var(--danger-soft);"><h4 style="color:var(--danger-text);"><i data-lucide="triangle-alert"></i> Not inference-ready</h4><div style="font-size:12px;color:var(--danger-text);white-space:pre-wrap;">${escapeHtml(String(err.message).slice(0,600))}</div></div>`;
         container.style.display = '';
       }
     }
@@ -2556,7 +2567,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
           if (existing && existing.textContent.includes('train_')) existing.textContent = data.job_id;
           else {
             const span = document.createElement('span');
-            span.style.cssText = 'font-size:11px;color:#64748b;font-family:monospace;';
+            span.style.cssText = 'font-size:11px;color:var(--text-muted);font-family:var(--font-mono);';
             span.textContent = data.job_id;
             statusRow.appendChild(span);
           }
@@ -2878,7 +2889,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         const wrapper = cm.getWrapperElement();
         wrapper.addEventListener('dragover', (e) => {
           e.preventDefault();
-          document.getElementById(`cell-${cell.id}`).style.borderColor = '#60a5fa';
+          document.getElementById(`cell-${cell.id}`).style.borderColor = 'var(--accent-text)';
         });
         wrapper.addEventListener('dragleave', () => {
           document.getElementById(`cell-${cell.id}`).style.borderColor = '';
@@ -2930,6 +2941,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
       }
       const div = document.createElement('div');
       div.className = 'notebook-cell';
+      div.classList.add('cell--' + cell.type);
       div.id = `cell-${cell.id}`;
 
       const typeLabel = cell.type === 'model'     ? '<i data-lucide="bot"></i> Model Cell' :
@@ -2955,7 +2967,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
           <span class="cell-type">${typeLabel}</span>
           <div class="cell-controls">
             <button class="cell-btn run" onclick="startTrainingCell(${cell.id})" ${isRunning ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}><i data-lucide="play"></i> Start Training</button>
-            <button class="cell-btn" style="background:#dc2626;color:white;" onclick="showStopConfirm(${cell.id})" ${!isRunning ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}><i data-lucide="square"></i> Stop</button>
+            <button class="cell-btn" style="background:var(--danger);color:var(--signal-ink);border-color:var(--danger);" onclick="showStopConfirm(${cell.id})" ${!isRunning ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}><i data-lucide="square"></i> Stop</button>
             <button class="cell-btn delete" onclick="deleteCell(${cell.id})">Delete</button>
           </div>
         `;
@@ -2979,7 +2991,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         const notice = document.createElement('div');
         notice.className = 'cell-input';
         notice.innerHTML =
-          '<p style="color:#94a3b8;margin:8px 0;">Fine-tuning is temporarily unavailable. ' +
+          '<p style="color:var(--text-muted);margin:8px 0;">Fine-tuning is temporarily unavailable. ' +
           'This cell\'s configuration has been preserved and will be available again ' +
           'when the feature returns.</p>';
         div.appendChild(notice);
@@ -3442,7 +3454,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         hfModels = [];
         filteredModels = [];
         hfNextCursor = null;
-        modelListDiv.innerHTML = '<p style="color: #94a3b8;">Loading models...</p>';
+        modelListDiv.innerHTML = '<p style="color: var(--text-muted);">Loading models...</p>';
       } else {
         const loadMoreBtn = document.getElementById('hf-load-more');
         if (loadMoreBtn) loadMoreBtn.textContent = 'Loading...';
@@ -3510,7 +3522,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         renderModelList();
       } catch (error) {
         if (reset) {
-          modelListDiv.innerHTML = `<p style="color: #f87171;">Failed to load models: ${escapeHtml(error.message)}. <button class="cell-btn" onclick="loadHFModels(true)">Retry</button></p>`;
+          modelListDiv.innerHTML = `<p style="color: var(--danger-text);">Failed to load models: ${escapeHtml(error.message)}. <button class="cell-btn" onclick="loadHFModels(true)">Retry</button></p>`;
         }
         console.error('HF API error:', error);
       }
@@ -3533,7 +3545,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
       }
 
       if (filteredModels.length === 0) {
-        modelListDiv.innerHTML = '<p style="color:#94a3b8;">No text-only models up to 8B parameters matched. ' +
+        modelListDiv.innerHTML = '<p style="color:var(--text-muted);">No text-only models up to 8B parameters matched. ' +
           'Try a different search or task, or paste a model ID directly into the Model Cell.</p>';
         return;
       }
@@ -3551,7 +3563,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         return `
           <div class="model-item" draggable="true" ondragstart="handleModelDragStart(event, '${model.id}')">
             <h4>${model.id}</h4>
-            <p style="color:#64748b;font-size:12px;margin:2px 0 4px;">
+            <p style="color:var(--text-muted);font-size:12px;margin:2px 0 4px;">
               ${model.pipeline_tag || 'General'} &nbsp;•&nbsp;
               <i data-lucide="download"></i> ${(model.downloads || 0).toLocaleString()} &nbsp;•&nbsp;
               <i data-lucide="thumbs-up"></i> ${(model.likes || 0).toLocaleString()}
@@ -3607,7 +3619,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
     async function refreshStorageStats() {
       const summary = document.getElementById('storage-summary');
       const cats = document.getElementById('storage-categories');
-      summary.innerHTML = '<p style="color:#94a3b8;font-size:13px;">Loading storage statistics…</p>';
+      summary.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">Loading storage statistics…</p>';
       cats.innerHTML = '';
       try {
         const res = await fetch('/api/storage/stats');
@@ -3616,7 +3628,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         storageStats = data;
         renderStorageStats(data);
       } catch (err) {
-        summary.innerHTML = `<p style="color:#f87171;font-size:13px;">Failed to load storage statistics: ${escapeHtml(String(err.message))}</p>`;
+        summary.innerHTML = `<p style="color:var(--danger-text);font-size:13px;">Failed to load storage statistics: ${escapeHtml(String(err.message))}</p>`;
       }
     }
 
@@ -3624,18 +3636,18 @@ print(f"Loaded trained model from {MODEL_DIR}")
       const summary = document.getElementById('storage-summary');
       const t = data.totals || {};
       const parts = [];
-      parts.push(`<div style="font-size:13px;color:#e2e8f0;margin-bottom:6px;">
+      parts.push(`<div style="font-size:13px;color:var(--text-primary);margin-bottom:6px;">
         <strong>Claro.AI caches:</strong> ${storageFmt(t.managed_bytes)}
         &nbsp;·&nbsp; <strong>Available on volume:</strong> ${storageFmt(t.available_bytes)}
-        ${t.volume_percent != null ? `&nbsp;·&nbsp; <span style="color:#94a3b8;">volume ${t.volume_percent}% used</span>` : ''}
+        ${t.volume_percent != null ? `&nbsp;·&nbsp; <span style="color:var(--text-muted);">volume ${t.volume_percent}% used</span>` : ''}
       </div>`);
       if (t.volume_percent != null && t.total_bytes != null) {
-        parts.push(`<div style="background:#2b2b2b;border-radius:4px;height:10px;overflow:hidden;margin-bottom:4px;">
-          <div style="height:100%;width:${Math.min(100, Math.max(0, t.volume_percent))}%;background:${t.warning ? '#ef4444' : '#3b82f6'};"></div>
+        parts.push(`<div style="background:var(--paper-deep);border-radius:4px;height:10px;overflow:hidden;margin-bottom:4px;">
+          <div style="height:100%;width:${Math.min(100, Math.max(0, t.volume_percent))}%;background:${t.warning ? 'var(--danger)' : 'var(--accent-solid)'};"></div>
         </div>`);
-        parts.push(`<div style="color:#64748b;font-size:11.5px;margin-bottom:2px;">Volume usage — hosting quotas (e.g. Replit) may enforce a lower limit than the device capacity.</div>`);
+        parts.push(`<div style="color:var(--text-muted);font-size:11.5px;margin-bottom:2px;">Volume usage — hosting quotas (e.g. Replit) may enforce a lower limit than the device capacity.</div>`);
       } else {
-        parts.push(`<div style="color:#64748b;font-size:11.5px;margin-bottom:2px;">Total capacity is not reliably exposed by this environment — only actual available space is shown.</div>`);
+        parts.push(`<div style="color:var(--text-muted);font-size:11.5px;margin-bottom:2px;">Total capacity is not reliably exposed by this environment — only actual available space is shown.</div>`);
       }
       summary.innerHTML = parts.join('');
 
@@ -3656,11 +3668,11 @@ print(f"Loaded trained model from {MODEL_DIR}")
       cats.innerHTML = catDefs.map(([key, label, desc]) => {
         const c = (data.categories || {})[key] || { bytes: 0 };
         const busy = storageBusy;
-        return `<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid #2b2b2b;border-radius:6px;margin-bottom:6px;flex-wrap:wrap;">
+        return `<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--paper-deep);border-radius:6px;margin-bottom:6px;flex-wrap:wrap;">
           <div style="flex:1;min-width:180px;">
-            <div style="font-size:13px;color:#e2e8f0;"><strong>${label}</strong> — ${storageFmt(c.bytes)}</div>
-            <div style="color:#64748b;font-size:11.5px;">${desc}</div>
-            ${c.protected_entries ? `<div style="color:#fbbf24;font-size:11px;">${c.protected_entries} protected (active)</div>` : ''}
+            <div style="font-size:13px;color:var(--text-primary);"><strong>${label}</strong> — ${storageFmt(c.bytes)}</div>
+            <div style="color:var(--text-muted);font-size:11.5px;">${desc}</div>
+            ${c.protected_entries ? `<div style="color:var(--warning-text);font-size:11px;">${c.protected_entries} protected (active)</div>` : ''}
           </div>
           <button class="cell-btn" data-storage-clean="${key}" onclick="requestStorageCleanup('${key}')" ${busy ? 'disabled' : ''}>Clean…</button>
         </div>`;
@@ -3697,7 +3709,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
           storageStats = data;
           const c = (data.categories || {})[category];
           if (c) sizeText = storageFmt(c.bytes);
-          if (c && c.protected_entries) protectedNote = `<br><span style="color:#fbbf24;">${c.protected_entries} item(s) are active and will be protected (skipped).</span>`;
+          if (c && c.protected_entries) protectedNote = `<br><span style="color:var(--warning-text);">${c.protected_entries} item(s) are active and will be protected (skipped).</span>`;
         }
       } catch (_) { /* stats are advisory for the dialog; cleanup still validates */ }
       storagePendingCategory = category;
@@ -3706,7 +3718,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
         `<strong>Category:</strong> ${info.title.replace('?', '')}<br>` +
         `<strong>Estimated space to free:</strong> ${sizeText}<br>` +
         `<strong>What will be deleted:</strong> ${info.what}<br>` +
-        `<span style="color:#fbbf24;"><i data-lucide="triangle-alert"></i> ${info.warning}</span>${protectedNote}`;
+        `<span style="color:var(--warning-text);"><i data-lucide="triangle-alert"></i> ${info.warning}</span>${protectedNote}`;
       document.getElementById('storage-confirm').style.display = '';
     }
 
@@ -3724,7 +3736,7 @@ print(f"Loaded trained model from {MODEL_DIR}")
       btn.disabled = true;
       btn.textContent = 'Cleaning…';
       document.querySelectorAll('[data-storage-clean]').forEach((b) => { b.disabled = true; });
-      resultEl.innerHTML = '<span style="color:#94a3b8;">Cleaning…</span>';
+      resultEl.innerHTML = '<span style="color:var(--text-muted);">Cleaning…</span>';
       try {
         const res = await fetch('/api/storage/cleanup', {
           method: 'POST',
@@ -3735,16 +3747,16 @@ print(f"Loaded trained model from {MODEL_DIR}")
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         const skipped = (data.skipped || []).length;
         const failed = (data.errors || []).length;
-        resultEl.innerHTML = `<span style="color:#34d399;"><i data-lucide="circle-check-big"></i> Cleaned ${data.removed_count} item(s), reclaimed ${storageFmt(data.freed_bytes)}.</span>` +
-          (skipped ? ` <span style="color:#fbbf24;">${skipped} protected item(s) skipped.</span>` : '') +
-          (failed ? ` <span style="color:#f87171;">${failed} item(s) failed — see server log.</span>` : '');
+        resultEl.innerHTML = `<span style="color:var(--success-text);"><i data-lucide="circle-check-big"></i> Cleaned ${data.removed_count} item(s), reclaimed ${storageFmt(data.freed_bytes)}.</span>` +
+          (skipped ? ` <span style="color:var(--warning-text);">${skipped} protected item(s) skipped.</span>` : '') +
+          (failed ? ` <span style="color:var(--danger-text);">${failed} item(s) failed — see server log.</span>` : '');
         storagePendingCategory = null;
         document.getElementById('storage-confirm').style.display = 'none';
         await refreshStorageStats();
       } catch (err) {
         // Failed cleanup: error shown, NO success message, stats refreshed so
         // the numbers stay truthful about any partial state.
-        resultEl.innerHTML = `<span style="color:#f87171;"><i data-lucide="circle-x"></i> Cleanup failed: ${escapeHtml(String(err.message))}</span>`;
+        resultEl.innerHTML = `<span style="color:var(--danger-text);"><i data-lucide="circle-x"></i> Cleanup failed: ${escapeHtml(String(err.message))}</span>`;
         await refreshStorageStats().catch(() => {});
       } finally {
         storageBusy = false;
@@ -4595,7 +4607,7 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       if (reset) {
         dsModels = [];
         dsNextCursor = null;
-        listDiv.innerHTML = '<p style="color:#94a3b8;padding:8px 0;">Fetching datasets…</p>';
+        listDiv.innerHTML = '<p style="color:var(--text-muted);padding:8px 0;">Fetching datasets…</p>';
         if (loadMoreBtn) loadMoreBtn.style.display = 'none';
       } else {
         if (loadMoreBtn) loadMoreBtn.textContent = 'Loading…';
@@ -4620,7 +4632,7 @@ print(f"Loaded {loaded_class} on {DEVICE}")
         dsModels = reset ? batch : [...dsModels, ...batch];
         renderDSList();
       } catch (err) {
-        listDiv.innerHTML = `<p style="color:#f87171;">Failed to load: ${escapeHtml(err.message)}. <button class="cell-btn" onclick="loadDatasets(true)">Retry</button></p>`;
+        listDiv.innerHTML = `<p style="color:var(--danger-text);">Failed to load: ${escapeHtml(err.message)}. <button class="cell-btn" onclick="loadDatasets(true)">Retry</button></p>`;
         console.error('Datasets API error:', err);
       }
 
@@ -4632,7 +4644,7 @@ print(f"Loaded {loaded_class} on {DEVICE}")
       const loadMoreBtn = document.getElementById('ds-load-more');
 
       if (dsModels.length === 0) {
-        listDiv.innerHTML = '<p style="color:#94a3b8;">No datasets found.</p>';
+        listDiv.innerHTML = '<p style="color:var(--text-muted);">No datasets found.</p>';
         if (loadMoreBtn) loadMoreBtn.style.display = 'none';
         return;
       }
@@ -4654,9 +4666,9 @@ print(f"Loaded {loaded_class} on {DEVICE}")
         <span style="display:inline-flex;width:1.6rem;height:1.6rem;align-items:center;justify-content:center;flex-shrink:0;"><i data-lucide="database"></i></span>
         <div style="flex:1;min-width:0;">
           <div style="font-weight:600;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-            <a href="${url}" target="_blank" style="color:#93c5fd;text-decoration:none;">${d.id}</a>
+            <a href="${url}" target="_blank" style="color:var(--accent-text);text-decoration:none;">${d.id}</a>
           </div>
-          <div style="font-size:0.78rem;color:#94a3b8;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+          <div style="font-size:0.78rem;color:var(--text-muted);display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
             ${tags}
             <span><i data-lucide="download"></i> ${dl}</span>
             <span><i data-lucide="thumbs-up"></i> ${likes}</span>
@@ -4733,7 +4745,7 @@ print(f"Loaded {loaded_class} on {DEVICE}")
           panel.innerHTML = items.length ? items.map(item => blogCard(item)).join('') : '<div class="hfu-loading">No posts found.</div>';
         }
       } catch (err) {
-        panel.innerHTML = `<div class="hfu-loading" style="color:#f87171;">Failed to load: ${escapeHtml(err.message)}
+        panel.innerHTML = `<div class="hfu-loading" style="color:var(--danger-text);">Failed to load: ${escapeHtml(err.message)}
           <br><button class="toolbar-btn" style="margin-top:12px;" onclick="fetchUpdatePanel('${escapeHtml(tab)}')">Retry</button></div>`;
         hfuLoaded[tab] = false;
       }
@@ -5388,15 +5400,15 @@ function buildTaskAwareInputs(internalTask, fields) {
       const form = document.getElementById('provider-form');
       if (!form) return;
       const input = (id, label, placeholder, pwd) =>
-        `<div style="margin-bottom:6px;"><label style="font-size:12px;color:#94a3b8;display:block;">${label}</label>` +
+        `<div style="margin-bottom:6px;"><label style="font-size:12px;color:var(--text-muted);display:block;">${label}</label>` +
         `<input id="${id}" name="${id}" type="${pwd ? 'password' : 'text'}" placeholder="${placeholder}" autocomplete="${pwd ? 'new-password' : 'off'}" ` +
-        `style="width:100%;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:6px 8px;font-size:12.5px;" /></div>`;
+        `style="width:100%;background:var(--paper-ink);color:var(--text-primary);border:1px solid var(--rule-strong);border-radius:6px;padding:6px 8px;font-size:12.5px;" /></div>`;
       if (type === 'runpod') {
         form.innerHTML =
           input('provider-name', 'Display name', 'My RunPod worker') +
           input('provider-endpoint', 'Endpoint ID (from your RunPod Serverless endpoint)', 'e.g. abcdefghi1234 — created in your RunPod dashboard') +
           input('provider-key', 'RunPod API key', 'rpa_…', true) +
-          `<p style="color:#64748b;font-size:11.5px;margin:6px 0 8px;">Your endpoint's worker must implement the Claro.AI JSON contract (docs/BYOK.md). Claro.AI never creates endpoints in your account.</p>`;
+          `<p style="color:var(--text-muted);font-size:11.5px;margin:6px 0 8px;">Your endpoint's worker must implement the Claro.AI JSON contract (docs/BYOK.md). Claro.AI never creates endpoints in your account.</p>`;
       } else {
         form.innerHTML =
           input('provider-name', 'Display name', 'My OpenAI-compatible endpoint') +
@@ -5404,7 +5416,7 @@ function buildTaskAwareInputs(internalTask, fields) {
           input('provider-model', 'Model name', 'e.g. gpt-4o-mini, llama-3-8b') +
           input('provider-key', 'API key', 'sk-…', true) +
           input('provider-headers', 'Additional headers (JSON, optional)', '{"X-Custom-Header": "value"}') +
-          `<p style="color:#64748b;font-size:11.5px;margin:6px 0 8px;">Requests go directly from your browser (chat completions + embeddings). Endpoints without CORS headers cannot be called from the browser.</p>`;
+          `<p style="color:var(--text-muted);font-size:11.5px;margin:6px 0 8px;">Requests go directly from your browser (chat completions + embeddings). Endpoints without CORS headers cannot be called from the browser.</p>`;
       }
       const btn = document.createElement('button');
       btn.className = 'cell-btn run';
@@ -5421,7 +5433,7 @@ function buildTaskAwareInputs(internalTask, fields) {
       let headers;
       if (type === 'openai' && val('provider-headers')) {
         try { headers = JSON.parse(val('provider-headers')); } catch (e) {
-          resultEl.innerHTML = '<span style="color:#f87171;"><i data-lucide="circle-x"></i> Additional headers must be valid JSON.</span>';
+          resultEl.innerHTML = '<span style="color:var(--danger-text);"><i data-lucide="circle-x"></i> Additional headers must be valid JSON.</span>';
           return;
         }
       }
@@ -5433,7 +5445,7 @@ function buildTaskAwareInputs(internalTask, fields) {
         model: val('provider-model'),
         headers,
       };
-      resultEl.innerHTML = '<span style="color:#60a5fa;">Testing connection…</span>';
+      resultEl.innerHTML = '<span style="color:var(--accent-text);">Testing connection…</span>';
       const actionBtn = document.querySelector('#provider-form button.cell-btn.run');
       if (actionBtn) {
         actionBtn.disabled = true;
@@ -5441,15 +5453,15 @@ function buildTaskAwareInputs(internalTask, fields) {
       }
       try {
         const res = await window.Byok.connect(type, cfg);
-        resultEl.innerHTML = `<span style="color:#22c55e;"><i data-lucide="circle-check"></i> Connected${res.verified ? '' : ' (UNVERIFIED — see note)'}.</span> <span style="color:#94a3b8;">${escapeHtml(res.detail)}</span>`;
+        resultEl.innerHTML = `<span style="color:var(--success);"><i data-lucide="circle-check"></i> Connected${res.verified ? '' : ' (UNVERIFIED — see note)'}.</span> <span style="color:var(--text-muted);">${escapeHtml(res.detail)}</span>`;
         renderProviderForm(); // clears the form — the key is not kept in inputs
         renderProviderList();
         renderNotebookEditor(); // refresh provider selects on model cells
       } catch (err) {
         const fields = err && err.fields
-          ? '<div style="color:#fbbf24;font-size:12px;">' + Object.entries(err.fields).map(([k, v]) => `${k}: ${escapeHtml(v)}`).join('<br>') + '</div>'
+          ? '<div style="color:var(--warning-text);font-size:12px;">' + Object.entries(err.fields).map(([k, v]) => `${k}: ${escapeHtml(v)}`).join('<br>') + '</div>'
           : '';
-        resultEl.innerHTML = `<span style="color:#f87171;"><i data-lucide="circle-x"></i> ${escapeHtml(err.message || String(err))}</span>${fields}`;
+        resultEl.innerHTML = `<span style="color:var(--danger-text);"><i data-lucide="circle-x"></i> ${escapeHtml(err.message || String(err))}</span>${fields}`;
         if (actionBtn) {
           actionBtn.disabled = false;
           actionBtn.textContent = 'Test & Connect';
@@ -5462,13 +5474,13 @@ function buildTaskAwareInputs(internalTask, fields) {
       if (!listEl) return;
       const items = (window.Byok && window.Byok.list()) || [];
       if (!items.length) {
-        listEl.innerHTML = '<p style="color:#64748b;font-size:12.5px;margin:4px 0;">No providers connected. Using ZeroGPU (Claro.AI capacity) by default.</p>';
+        listEl.innerHTML = '<p style="color:var(--text-muted);font-size:12.5px;margin:4px 0;">No providers connected. Using ZeroGPU (Claro.AI capacity) by default.</p>';
         return;
       }
       listEl.innerHTML = items.map((p) => `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border:1px solid #1e293b;border-radius:8px;margin-bottom:6px;background:#0b1220;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border:1px solid var(--rule);border-radius:8px;margin-bottom:6px;background:var(--paper);">
           <div>
-            <div style="font-size:13px;color:#e2e8f0;">${p.verified ? '<i data-lucide="circle-check"></i>' : '<i data-lucide="circle-alert"></i>'} ${escapeHtml(p.name)} <span style="color:#64748b;font-size:11.5px;">· ${escapeHtml(p.detail)}</span></div>
+            <div style="font-size:13px;color:var(--text-primary);">${p.verified ? '<i data-lucide="circle-check"></i>' : '<i data-lucide="circle-alert"></i>'} ${escapeHtml(p.name)} <span style="color:var(--text-muted);font-size:11.5px;">· ${escapeHtml(p.detail)}</span></div>
           </div>
           <div style="display:flex;gap:6px;">
             <button class="cell-btn" onclick="retestProviderById('${p.id}')">Test</button>
@@ -5481,14 +5493,14 @@ function buildTaskAwareInputs(internalTask, fields) {
       const resultEl = document.getElementById('provider-test-result');
       const listBtns = document.querySelectorAll('#provider-list .cell-btn');
       listBtns.forEach((button) => { button.disabled = true; });
-      if (resultEl) resultEl.innerHTML = '<span style="color:#60a5fa;">Testing connection…</span>';
+      if (resultEl) resultEl.innerHTML = '<span style="color:var(--accent-text);">Testing connection…</span>';
       try {
         const r = await window.Byok.testProvider(id);
-        if (resultEl) resultEl.innerHTML = `<span style="color:#22c55e;"><i data-lucide="circle-check"></i> ${escapeHtml(r.detail)}</span>`;
+        if (resultEl) resultEl.innerHTML = `<span style="color:var(--success);"><i data-lucide="circle-check"></i> ${escapeHtml(r.detail)}</span>`;
         renderProviderList();
         renderNotebookEditor();
       } catch (err) {
-        if (resultEl) resultEl.innerHTML = `<span style="color:#f87171;"><i data-lucide="circle-x"></i> ${escapeHtml(err.message || String(err))}</span>`;
+        if (resultEl) resultEl.innerHTML = `<span style="color:var(--danger-text);"><i data-lucide="circle-x"></i> ${escapeHtml(err.message || String(err))}</span>`;
         listBtns.forEach((button) => { button.disabled = false; });
         renderProviderList();
         renderNotebookEditor();
@@ -5500,7 +5512,7 @@ function buildTaskAwareInputs(internalTask, fields) {
       renderProviderList();
       renderNotebookEditor();
       const resultEl = document.getElementById('provider-test-result');
-      if (resultEl) resultEl.innerHTML = '<span style="color:#94a3b8;">Provider removed. Model cells pointing at it will refuse to run until reconnected.</span>';
+      if (resultEl) resultEl.innerHTML = '<span style="color:var(--text-muted);">Provider removed. Model cells pointing at it will refuse to run until reconnected.</span>';
     }
 
     window.onclick = function(event) {

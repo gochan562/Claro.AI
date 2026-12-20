@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-19T23:30:00.000Z",
+  "title": "Design System: Claro.AI",
+  "extensions": {
+    "colorMeta": {
+      "signal": { "role": "primary", "displayName": "Signal Vermilion", "canonical": "#c8451d", "tonalRamp": ["#8f2c0d", "#a93612", "#c8451d", "#e06a44", "#f6ddd2"] },
+      "cloth": { "role": "secondary", "displayName": "Bottle-Green Cloth", "canonical": "#123128", "tonalRamp": ["#0c2019", "#123128", "#183e33", "#1f4b3d", "#2c5f4e"] },
+      "teal": { "role": "secondary", "displayName": "Index Teal", "canonical": "#1f6e6e", "tonalRamp": ["#185a5a", "#1f6e6e", "#195a5a", "#dcebe7"] },
+      "paper": { "role": "neutral", "displayName": "Engineering Pad Paper", "canonical": "#ecefe3", "tonalRamp": ["#d4dcc9", "#e1e7d8", "#ecefe3", "#f8f9f2", "#fcfcf7"] },
+      "ink": { "role": "neutral", "displayName": "Ink Green", "canonical": "#14231c", "tonalRamp": ["#14231c", "#33473e", "#4f6258", "#53665c", "#98a890"] },
+      "code": { "role": "neutral", "displayName": "Slab Ink", "canonical": "#13261f", "tonalRamp": ["#0f1f19", "#13261f", "#1d3a30", "#e7ecdc"] },
+      "tab-markdown": { "role": "tertiary", "displayName": "Butter Tab", "canonical": "#c9942f", "tonalRamp": ["#8a5f0f", "#c9942f", "#f4e7c9"] },
+      "tab-model": { "role": "tertiary", "displayName": "Walnut Tab", "canonical": "#7a5230", "tonalRamp": ["#7a5230", "#f6ede2"] },
+      "tab-ml": { "role": "tertiary", "displayName": "Olive Tab", "canonical": "#46683a", "tonalRamp": ["#3a5a2e", "#46683a", "#e4ecdc"] }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Bricolage Grotesque", "purpose": "Landing headline, section heads, brand wordmark, modal and markdown titles." },
+      "body": { "displayName": "Public Sans", "purpose": "Workbench UI, forms, prose, navigation, landing body." },
+      "label": { "displayName": "JetBrains Mono", "purpose": "Code, cell numbers, tab badges, metadata, IDs, tabular figures." }
+    },
+    "shadows": [
+      { "name": "paper", "value": "0 1px 0 rgba(20, 35, 28, 0.05), 0 10px 24px -18px rgba(20, 35, 28, 0.35)", "purpose": "Notebook cells, cards, menus, intake slip." },
+      { "name": "raised", "value": "0 2px 0 rgba(20, 35, 28, 0.06), 0 18px 40px -22px rgba(20, 35, 28, 0.45)", "purpose": "Modals, popovers, landing specimen sheet." },
+      { "name": "ring", "value": "0 0 0 2px var(--paper-raised), 0 0 0 4px var(--signal)", "purpose": "Input focus-visible treatment." }
+    ],
+    "motion": [
+      { "name": "state-fast", "value": "0.12s ease", "purpose": "Hover/background/border/color transitions on buttons, nav, chips." },
+      { "name": "press", "value": "translateY(1px) on :active", "purpose": "Tactile button press." },
+      { "name": "running-pulse", "value": "cell-running 1.2s ease-in-out infinite", "purpose": "Running cell rail opacity pulse." },
+      { "name": "reduced-motion", "value": "0.01ms !important", "purpose": "prefers-reduced-motion disables all animation/transition/smooth scroll." }
+    ],
+    "breakpoints": [
+      { "name": "xl", "value": "1100px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "drawer", "value": "900px" },
+      { "name": "md", "value": "760px" },
+      { "name": "sm", "value": "720px" },
+      { "name": "xs", "value": "480px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Single main action on a view, vermilion signal with bone-white ink.",
+      "html": "<button class=\"ds-btn-primary\"><i data-lucide=\"play\"></i> Run</button>",
+      "css": ".ds-btn-primary { display:inline-flex; align-items:center; gap:6px; padding:9px 14px; background:var(--signal,#c8451d); color:#fff9f2; border:1px solid #8f2c0d; border-radius:3px; font:600 13px 'Public Sans',sans-serif; box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 1px 0 rgba(20,35,28,.14); } .ds-btn-primary:hover { background:#a93612; } .ds-btn-primary:focus-visible { outline:2px solid #c8451d; outline-offset:3px; }"
+    },
+    {
+      "name": "Notebook Cell",
+      "kind": "card",
+      "refersTo": "cell-card",
+      "description": "Numbered entry with flush-left type rail tab and paper header.",
+      "html": "<div class=\"notebook-cell\"><div class=\"cell-header\"><span class=\"cell-type\">Code</span></div><div class=\"cell-code\">print('hello')</div></div>",
+      "css": ".notebook-cell { position:relative; background:#fcfcf7; border:1px solid #c3ccba; border-radius:3px; box-shadow:0 1px 0 rgba(20,35,28,.05),0 10px 24px -18px rgba(20,35,28,.35); } .notebook-cell::before { content:\"\"; position:absolute; left:-1px; top:-1px; bottom:-1px; width:3px; border-radius:4px 0 0 4px; background:var(--cell-tab,#1d4a3a); } .cell-header { display:flex; align-items:center; gap:8px; padding:8px 12px 8px 14px; border-bottom:1px solid rgba(20,35,28,.1); }"
+    },
+    {
+      "name": "Code Slab",
+      "kind": "custom",
+      "refersTo": "code-slab",
+      "description": "Ink-green CodeMirror / code example surface with darker gutter.",
+      "html": "<pre class=\"ds-code\"><code>from transformers import pipeline</code></pre>",
+      "css": ".ds-code { margin:0; padding:10px 12px; background:#13261f; color:#e7ecdc; border-radius:3px; font:500 12px/1.7 'JetBrains Mono',monospace; overflow-x:auto; }"
+    },
+    {
+      "name": "Modal",
+      "kind": "card",
+      "refersTo": "modal",
+      "description": "Cloth header bar over ink-card body, used for model picker, providers, storage.",
+      "html": "<div class=\"modal active\"><div class=\"modal-content\"><div class=\"modal-header\"><h3>Dialog</h3></div><div class=\"modal-body\">Content</div></div></div>",
+      "css": ".modal.active { display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(9,22,17,.62); } .modal-content { width:min(760px,94vw); max-height:86vh; display:flex; flex-direction:column; overflow:hidden; background:#fcfcf7; border:1px solid #98a890; border-radius:6px; box-shadow:0 2px 0 rgba(20,35,28,.06),0 18px 40px -22px rgba(20,35,28,.45); } .modal-header { display:flex; align-items:center; justify-content:space-between; padding:13px 18px; background:#123128; color:#f2efe2; border-bottom:1px solid #183e33; } .modal-header h3 { margin:0; font:700 20px 'Bricolage Grotesque',sans-serif; color:#f2efe2; } .modal-body { padding:16px 18px 20px; overflow-y:auto; color:#33473e; font-size:13px; }"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Paper field with strong rule border and signal focus ring.",
+      "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"Search models...\" />",
+      "css": ".ds-input { width:100%; padding:7px 10px; background:#fcfcf7; color:#14231c; border:1px solid #98a890; border-radius:3px; font:400 13px 'Public Sans',sans-serif; } .ds-input:focus { outline:none; border-color:#c8451d; box-shadow:0 0 0 2px #f8f9f2,0 0 0 4px #c8451d; }"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "sidebar",
+      "description": "Cloth rail; active item is a paper tab with vermilion icon.",
+      "html": "<nav class=\"sidebar\"><button class=\"nav-item\" aria-current=\"page\">Notebooks</button></nav>",
+      "css": ".sidebar { width:248px; background:#123128; color:#f2efe2; padding:18px 14px; } .nav-item { display:flex; align-items:center; gap:9px; width:100%; padding:9px 12px; background:transparent; color:#a9bfb1; border:0; border-radius:3px; font:500 14px 'Public Sans',sans-serif; text-align:left; } .nav-item:hover { background:#183e33; color:#f2efe2; } .nav-item[aria-current=\"page\"] { background:#f2efe2; color:#14231c; }"
+    },
+    {
+      "name": "Green-Bar Output",
+      "kind": "custom",
+      "refersTo": "code-slab",
+      "description": "Line-printer listing paper for cell outputs.",
+      "html": "<pre class=\"ds-output\">train 25000</pre>",
+      "css": ".ds-output { margin:0 10px 10px; padding:8px 10px; background-color:#e9f1e0; background-image:repeating-linear-gradient(180deg,transparent 0,transparent 18px,rgba(43,116,77,.1) 18px,rgba(43,116,77,.1) 19px); border:1px solid #98a890; border-radius:3px; color:#17301f; font:500 12px/19px 'JetBrains Mono',monospace; overflow-x:auto; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Clothbound Laboratory Notebook",
+    "overview": "Claro.AI looks like a physical lab notebook open on a bench: a dark bottle-green cloth cover wraps pale, green-tinted graph paper where every notebook cell is a numbered entry marked by a colored index tab. The workbench keeps the familiar VSCode/Jupyter Lab skeleton — left rail, toolbar, stacked cells, foot console — but drops the glowing dark-AI aesthetic. The system is flat, ruled, and legible: 1px rules and paper surfaces do the dividing, soft shadows mark only floating layers, and vermilion signal is reserved for primary actions and running state.",
+    "keyCharacteristics": [
+      "Bottle-green cloth rail (#123128) against pale graph paper (#ecefe3) with a 24px/96px rule grid.",
+      "One bright accent: vermilion signal (#c8451d) for actions and running state only.",
+      "Numbered cells with per-type index tabs (code ink-green, markdown butter, model walnut, parameter teal, ML olive).",
+      "Bricolage Grotesque display, Public Sans UI, JetBrains Mono for code and data.",
+      "Small radii (2–6px), 1px rules, soft ambient shadows."
+    ],
+    "rules": [
+      { "name": "The Vermilion Rarity Rule", "body": "Signal vermilion marks the single primary action and the running state; everything else uses ink, teal, butter, or olive semantics.", "section": "colors" },
+      { "name": "The Two-Ground Rule", "body": "Work surfaces are paper; the shell (sidebar, modal headers, console, footer) is cloth. Never paint the workspace dark slate.", "section": "colors" },
+      { "name": "The Mono-For-Machine Rule", "body": "JetBrains Mono is reserved for code, cell numbers, IDs, badges, and tabular data; prose and navigation use Public Sans.", "section": "typography" }
+    ],
+    "dos": [
+      "Do keep the sidebar and modal headers cloth (#123128) and the workspace on the engineering-pad palette.",
+      "Do keep cell rail tabs and type ink colors consistent per cell type.",
+      "Do use Lucide icons via <i data-lucide=\"name\"> at 13–18px.",
+      "Do mirror tokens as literal hex for canvas charts and xterm.",
+      "Do keep functional labels at 11px+ and body text at 12px+."
+    ],
+    "donts": [
+      "Don't reintroduce particle canvases, typewriter effects, blue/green glows, glassmorphism, or gradient text.",
+      "Don't use colored border stripes on cards beyond the flush cell rail tab.",
+      "Don't use emojis or text glyph symbols in UI source; use Lucide icons or CSS masks.",
+      "Don't use JetBrains Mono for prose, headings, or navigation.",
+      "Don't add hard offset shadows or radii above 6px.",
+      "Don't use signal vermilion for decoration or competing primary actions."
+    ]
+  }
+}

@@ -2,267 +2,806 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Claro.AI – Drag & Drop AI GUI</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Claro.AI — A notebook for models you can actually run</title>
+  <script src="theme.js"></script>
+  <meta name="description" content="Claro.AI is a browser notebook for Hugging Face models and classical ML: numbered cells, real Python, your own GPU keys, and a log you can read." />
   <style>
+    @font-face {
+      font-family: "Public Sans";
+      src: url("fonts/public-sans.woff2") format("woff2");
+      font-weight: 400 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      src: url("fonts/jetbrains-mono.woff2") format("woff2");
+      font-weight: 400 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      color-scheme: light;
+      --paper: #f3f3f3;
+      --paper-ink: #ffffff;
+      --paper-tint: #eaeaea;
+      --rule: #d6d6d6;
+      --rule-strong: #bcbcbc;
+      --ink: #1f1f1f;
+      --ink-2: #3b3b3b;
+      --muted: #6a6a6a;
+      --signal: #005fb8;
+      --signal-hover: #0258a8;
+      --signal-text: #005fb8;
+      --signal-ink: #ffffff;
+      --teal: #005fb8;
+      --teal-text: #005fb8;
+      --teal-soft: #e3f0fb;
+      --code-bg: #1e1e1e;
+      --code-gutter: #1e1e1e;
+      --code-text: #d4d4d4;
+      --code-comment: #6a9955;
+      --code-keyword: #569cd6;
+      --code-string: #ce9178;
+      --code-fn: #dcdcaa;
+      --code-punct: #d4d4d4;
+      --font-display: "Public Sans", "IBM Plex Sans", "Segoe UI", sans-serif;
+      --font-sans: "Public Sans", "IBM Plex Sans", "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+      --shadow-paper: 0 1px 2px rgba(0, 0, 0, 0.05);
+      --shadow-raised: 0 8px 24px rgba(0, 0, 0, 0.16);
+    }
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --paper: #1e1e1e;
+      --paper-ink: #252526;
+      --paper-tint: #2d2d30;
+      --rule: #3c3c3c;
+      --rule-strong: #4d4d4d;
+      --ink: #e7e7e7;
+      --ink-2: #cccccc;
+      --muted: #9a9a9a;
+      --signal: #0e639c;
+      --signal-hover: #1177bb;
+      --signal-text: #4daafc;
+      --signal-ink: #ffffff;
+      --teal: #4daafc;
+      --teal-text: #4daafc;
+      --teal-soft: rgba(77, 170, 252, 0.14);
+      --shadow-paper: 0 1px 2px rgba(0, 0, 0, 0.3);
+      --shadow-raised: 0 8px 28px rgba(0, 0, 0, 0.55);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
     body {
       margin: 0;
-      font-family: 'Segoe UI', sans-serif;
-      background: #050813;
-      color: #d6e0f0;
+      min-height: 100vh;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
       overflow-x: hidden;
     }
-
-    canvas#bg {
-      position: fixed;
-      top: 0;
-      left: 0;
-      z-index: 0;
+    h1, h2, h3 {
+      font-family: var(--font-display);
+      font-weight: 700;
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+      margin: 0;
     }
+    p { margin: 0; }
+    a { color: inherit; }
+    button { font: inherit; cursor: pointer; }
+    code, pre { font-family: var(--font-mono); }
+    .lucide { width: 17px; height: 17px; stroke-width: 1.9; flex-shrink: 0; vertical-align: -0.18em; }
+    :focus-visible { outline: 2px solid var(--signal-text); outline-offset: 2px; }
+    .wrap { width: min(1200px, 100% - 48px); margin-inline: auto; }
 
-    header {
-      padding: 20px 40px;
+    /* Top bar */
+    .cover-bar {
+      background: var(--paper-ink);
+      color: var(--ink);
+      border-bottom: 1px solid var(--rule);
+    }
+    .cover-inner {
       display: flex;
-      justify-content: space-between;
       align-items: center;
-      background: rgba(17, 25, 45, 0.9);
-      border-bottom: 1px solid #1f2a3d;
-      backdrop-filter: blur(10px);
-      position: sticky;
-      top: 0;
-      z-index: 10;
-    }
-
-    .logo {
-      font-size: 22px;
-      font-weight: bold;
-      color: #87aade;
-      text-shadow: 0 0 6px #4780ff;
-    }
-
-    nav a {
-      margin-left: 20px;
-      color: #cbd8f0;
-      text-decoration: none;
-      font-size: 14px;
-    }
-
-    .hero {
-      position: relative;
-      text-align: center;
-      padding: 150px 20px 100px;
-      z-index: 1;
-    }
-
-    .hero h1 {
-      font-size: 44px;
-      color: #c7dcff;
-      height: 56px;
-    }
-
-    .hero p {
-      font-size: 18px;
-      max-width: 700px;
-      margin: 20px auto 40px;
-      color: #aebfd9;
-    }
-
-    .drop-box {
-      margin: 0 auto;
-      max-width: 520px;
-      border: 2px dashed #4c6faf;
-      border-radius: 20px;
-      padding: 50px;
-      background: linear-gradient(145deg, #0d1423, #101828);
-      color: #87aade;
-      font-size: 20px;
-      z-index: 1;
-      box-shadow: 0 8px 20px rgba(50, 100, 200, 0.2), 0 0 15px rgba(60, 120, 255, 0.15);
-      transition: 0.3s ease;
-    }
-
-    .drop-box:hover {
-      transform: scale(1.01);
-      box-shadow: 0 0 25px #4c6fafcc;
-    }
-
-    .file-label {
-      cursor: pointer;
-      display: inline-block;
-      font-size: 15px;
-      margin-top: 10px;
-      color: #87aade;
-      position: relative;
-    }
-
-    .file-label input[type="file"] {
-      display: none;
-    }
-
-    .browse-btn {
-      color: #a4c3ff;
-      text-decoration: underline;
-      cursor: pointer;
-    }
-
-    .cta-buttons {
-      margin-top: 40px;
-      display: flex;
-      justify-content: center;
+      justify-content: space-between;
       gap: 20px;
-      z-index: 1;
+      padding: 12px 0;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      text-decoration: none;
+      font-family: var(--font-display);
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .brand .lucide { width: 19px; height: 19px; color: var(--signal-text); }
+    .brand small {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding-left: 9px;
+      border-left: 1px solid var(--rule);
+      line-height: 1.3;
+    }
+    .cover-nav { display: flex; align-items: center; gap: 2px; }
+    .cover-nav a,
+    .theme-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 7px 10px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 13.5px;
+      font-weight: 500;
+      text-decoration: none;
+      transition: color 0.12s ease, background 0.12s ease;
+    }
+    .cover-nav a:hover,
+    .theme-toggle:hover { color: var(--ink); background: var(--paper-tint); }
+    .cover-nav a .lucide { width: 13px; height: 13px; opacity: 0.7; }
+    .cover-nav .nav-cta {
+      margin-left: 8px;
+      padding: 8px 14px;
+      background: var(--signal);
+      color: var(--signal-ink);
+      font-weight: 600;
+      border: 1px solid var(--signal);
+    }
+    .cover-nav .nav-cta:hover { background: var(--signal-hover); color: var(--signal-ink); }
+
+    /* Hero */
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+      gap: clamp(32px, 5vw, 72px);
+      align-items: center;
+      padding: clamp(44px, 6vw, 80px) 0 clamp(40px, 5vw, 64px);
+    }
+    .hero h1 {
+      font-size: clamp(36px, 5vw, 60px);
+      line-height: 1.06;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+      max-width: 15ch;
+    }
+    .hero h1 em { font-style: normal; color: var(--signal-text); }
+    .hero-lede {
+      margin-top: 20px;
+      max-width: 48ch;
+      font-size: clamp(16px, 1.35vw, 18px);
+      line-height: 1.6;
+      color: var(--ink-2);
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px 18px;
+      margin-top: 24px;
+    }
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 18px;
+      border: 1px solid var(--signal);
+      border-radius: 4px;
+      background: var(--signal);
+      color: var(--signal-ink);
+      font-size: 14.5px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background 0.12s ease;
+    }
+    .btn-primary:hover { background: var(--signal-hover); color: var(--signal-ink); }
+    .hero-note {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--muted);
     }
 
-    .cta-buttons button {
-      padding: 14px 26px;
-      font-size: 15px;
-      border: none;
-      border-radius: 12px;
+    /* Model intake */
+    .slip {
+      margin-top: 28px;
+      max-width: 470px;
+      padding: 14px;
+      background: var(--paper-ink);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      box-shadow: var(--shadow-paper);
+    }
+    .slip-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 9px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .slip-head .lucide { width: 13px; height: 13px; color: var(--signal-text); }
+    .slip-drop {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 12px 13px;
+      border: 1px dashed var(--rule-strong);
+      border-radius: 4px;
+      background: var(--paper);
+      cursor: pointer;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    .slip-drop:hover { border-color: var(--signal-text); background: var(--teal-soft); }
+    .slip-drop:focus-within { outline: 2px solid var(--signal-text); outline-offset: 2px; }
+    .slip-drop input[type="file"] {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
       cursor: pointer;
     }
-
-    .btn-primary {
-      background-color: #32b263;
-      color: white;
-      box-shadow: 0 0 10px #3ae67d66;
+    .slip-drop > .lucide { width: 22px; height: 22px; color: var(--signal-text); }
+    .slip-text { flex: 1; font-size: 13.5px; line-height: 1.4; color: var(--ink-2); }
+    .slip-text strong { color: var(--ink); font-weight: 600; }
+    .slip-browse {
+      padding: 5px 10px;
+      border: 1px solid var(--rule-strong);
+      border-radius: 4px;
+      background: var(--paper-ink);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-2);
+      white-space: nowrap;
+    }
+    .slip-file {
+      min-height: 0;
+      margin-top: 7px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--signal-text);
+      overflow-wrap: anywhere;
+    }
+    .slip-file:empty { display: none; }
+    .slip-note {
+      margin-top: 8px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--muted);
     }
 
-    .btn-secondary {
-      background-color: rgba(76, 111, 175, 0.15);
-      color: #cbd8f0;
-      border: 1px solid #4c6faf;
+    /* Notebook specimen */
+    .specimen {
+      margin: 0;
+      background: var(--paper-ink);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      box-shadow: var(--shadow-raised);
+      overflow: hidden;
     }
-
-    .features {
-      padding: 80px 20px;
-      background-color: #0f1628;
+    .specimen-cover {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 14px;
+      background: var(--paper);
+      color: var(--ink);
+      border-bottom: 1px solid var(--rule);
+    }
+    .specimen-cover .lucide { width: 15px; height: 15px; color: var(--signal-text); }
+    .specimen-name {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink);
+    }
+    .specimen-tag {
+      margin-left: auto;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .specimen-page {
+      padding: 12px;
       display: flex;
       flex-direction: column;
+      gap: 10px;
+      counter-reset: cell;
+    }
+    .s-cell {
+      position: relative;
+      counter-increment: cell;
+      background: var(--paper-ink);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+    }
+    .s-head {
+      display: flex;
       align-items: center;
-      gap: 60px;
+      gap: 8px;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--rule);
+      background: var(--paper);
     }
-
-    .feature {
-      max-width: 700px;
-      background-color: #121b30;
-      text-align: center;
-      padding: 30px 20px;
-      border-radius: 16px;
-      box-shadow: 0 6px 16px rgba(30, 60, 120, 0.2), 0 0 8px rgba(80, 140, 255, 0.08);
-      opacity: 0;
-      transform: translateY(50px);
-      transition: all 0.7s ease;
+    .s-head::before {
+      content: counter(cell, decimal-leading-zero);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 28px;
+      height: 21px;
+      padding: 0 5px;
+      border: 1px solid var(--rule);
+      border-radius: 2px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
     }
-
-    .feature:hover {
-      transform: translateY(-5px);
-      box-shadow: 0 12px 24px rgba(30, 60, 120, 0.25), 0 0 10px rgba(80, 140, 255, 0.12);
+    .s-type {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-2);
     }
+    .s-type .lucide { width: 12px; height: 12px; color: var(--muted); }
+    .s-run {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border: 1px solid var(--signal);
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--signal-text);
+    }
+    .s-run .lucide { width: 11px; height: 11px; }
+    .s-body { padding: 10px 11px; }
+    .s-body p { font-size: 13px; line-height: 1.55; color: var(--ink-2); }
+    .s-body .s-title {
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.25;
+      color: var(--ink);
+      margin: 0 0 3px;
+    }
+    .s-body code {
+      font-size: 11.5px;
+      padding: 1px 4px;
+      border: 1px solid var(--rule);
+      border-radius: 2px;
+      background: var(--paper-tint);
+      color: var(--ink);
+    }
+    .s-code {
+      display: grid;
+      grid-template-columns: 30px 1fr;
+      background: var(--code-bg);
+      border-radius: 4px;
+      overflow: hidden;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.7;
+      color: var(--code-text);
+    }
+    .s-code pre {
+      margin: 0;
+      padding: 8px 10px;
+      overflow-x: auto;
+      font-family: inherit;
+      font-size: inherit;
+      line-height: inherit;
+    }
+    .s-gutter {
+      padding: 8px 4px 8px 0;
+      background: var(--code-gutter);
+      color: #858585;
+      text-align: right;
+      font-size: 11px;
+      line-height: 1.95;
+      user-select: none;
+      border-right: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .c-kw { color: var(--code-keyword); }
+    .c-str { color: var(--code-string); }
+    .c-fn { color: var(--code-fn); }
+    .c-com { color: var(--code-comment); font-style: italic; }
+    .c-punct { color: var(--code-punct); }
+    .s-output {
+      margin: 0 10px 10px;
+      padding: 7px 10px;
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+      background: var(--paper);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--ink);
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .s-insert {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .s-insert::before, .s-insert::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--rule);
+    }
+    .s-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+    .s-tag {
+      padding: 2px 6px;
+      border: 1px solid var(--rule);
+      border-radius: 3px;
+      background: var(--paper);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-2);
+    }
+    .s-output-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .s-output-row .dot { width: 7px; height: 7px; border-radius: 50%; background: #2e7d32; }
 
-    .feature h3 {
-      color: #a4c3ff;
-      font-size: 24px;
+    /* Sections */
+    .band { padding: clamp(32px, 4vw, 48px) 0; border-top: 1px solid var(--rule); }
+    .band-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px 32px;
+      flex-wrap: wrap;
+      margin-bottom: 22px;
+    }
+    .band h2 { font-size: clamp(22px, 2.4vw, 30px); letter-spacing: -0.02em; max-width: 22ch; }
+    .band-head p { max-width: 46ch; font-size: 14.5px; line-height: 1.6; color: var(--ink-2); }
+
+    /* Run ledger */
+    .ledger {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0;
+      border-top: 1px solid var(--rule);
+    }
+    .ledger li {
+      padding: 16px 20px 4px 0;
+      border-right: 1px solid var(--rule);
+    }
+    .ledger li:last-child { border-right: 0; padding-right: 0; }
+    .ledger li + li { padding-left: 20px; }
+    .ledger .num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 24px;
+      height: 22px;
+      padding: 0 6px;
       margin-bottom: 10px;
+      border: 1px solid var(--rule);
+      border-radius: 3px;
+      background: var(--paper-tint);
+      color: var(--ink-2);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .ledger h3 { font-size: 16px; letter-spacing: -0.01em; margin-bottom: 5px; }
+    .ledger p { font-size: 13.5px; line-height: 1.58; color: var(--ink-2); }
+
+    /* Features */
+    .contents {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: clamp(24px, 4vw, 56px);
+      border-top: 1px solid var(--rule);
+    }
+    .entry {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 11px;
+      padding: 15px 0 16px;
+      border-bottom: 1px solid var(--rule);
+      align-items: start;
+    }
+    .entry-icon {
+      grid-row: span 2;
+      display: inline-flex;
+      align-items: flex-start;
+      padding-top: 2px;
+      color: var(--signal-text);
+    }
+    .entry-icon .lucide { width: 17px; height: 17px; }
+    .entry h3 { font-family: var(--font-sans); font-size: 14.5px; font-weight: 600; letter-spacing: 0; line-height: 1.35; margin: 0; }
+    .entry p { font-size: 13.5px; line-height: 1.58; color: var(--ink-2); margin-top: 3px; }
+    .entry code {
+      font-size: 0.88em;
+      padding: 1px 4px;
+      border: 1px solid var(--rule);
+      border-radius: 2px;
+      background: var(--paper-tint);
     }
 
     footer {
-      text-align: center;
+      background: var(--paper-ink);
+      color: var(--muted);
+      border-top: 1px solid var(--rule);
+    }
+    .foot-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 20px;
+      flex-wrap: wrap;
+      padding: 18px 0;
       font-size: 13px;
-      padding: 40px 0;
-      background-color: #11192d;
-      color: #6c7e99;
-      border-top: 1px solid #1f2a3d;
+    }
+    .foot-inner .colophon {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
     }
 
-    .show {
-      opacity: 1 !important;
-      transform: translateY(0) !important;
+    @media (max-width: 960px) {
+      .hero { grid-template-columns: 1fr; gap: 34px; padding-top: 36px; }
+      .hero h1 { max-width: 15ch; }
+      .specimen { max-width: 620px; }
+      .ledger { grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 0; }
+      .ledger li { border-top: 1px solid var(--rule); border-right: 0; padding: 16px 16px 16px 0 !important; }
+      .ledger li:nth-child(even) { padding-left: 16px !important; border-left: 1px solid var(--rule); }
     }
-
-    .typewriter::after {
-      content: '|';
-      animation: blink 1s infinite;
-      margin-left: 5px;
+    @media (max-width: 720px) {
+      .wrap { width: min(1200px, 100% - 32px); }
+      .cover-inner { flex-wrap: wrap; gap: 10px; padding: 10px 0; }
+      .brand small { display: none; }
+      .cover-nav { width: 100%; justify-content: flex-start; gap: 2px; overflow-x: auto; padding-bottom: 2px; }
+      .cover-nav a, .theme-toggle { padding: 7px 8px; font-size: 13px; }
+      .cover-nav .nav-cta { margin-left: auto; }
+      .contents { grid-template-columns: 1fr; }
+      .band-head { margin-bottom: 16px; }
+      .ledger { grid-template-columns: 1fr; }
+      .ledger li, .ledger li + li { padding: 14px 0 !important; border-left: 0 !important; }
+      .s-code { font-size: 11.5px; }
     }
-
-    @keyframes blink {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0; }
+    @media (max-width: 480px) {
+      .slip-drop { flex-wrap: wrap; }
+      .slip-browse { margin-left: 33px; }
+      .cover-nav a[href*="Docs"], .cover-nav a[href*="Discord"] { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
     }
   </style>
 </head>
 <body>
-
-  <canvas id="bg"></canvas>
-
-  <header>
-    <div class="logo">Claro.AI</div>
-    <nav>
-      <a href="https://github.com/gochan562/Claro.AI/tree/Docs">Docs</a>
-      <a href="https://github.com/gochan562/Claro.AI">GitHub</a>
-      <a href="https://discord.gg/uTXDkfGy">Discord</a>
-    </nav>
+  <header class="cover-bar">
+    <div class="wrap cover-inner">
+      <a class="brand" href="/"><i data-lucide="book-open"></i> Claro.AI <small>Workbench</small></a>
+      <nav class="cover-nav" aria-label="Primary">
+        <a href="https://github.com/gochan562/Claro.AI/tree/Docs">Docs</a>
+        <a href="https://github.com/gochan562/Claro.AI">GitHub <i data-lucide="arrow-up-right"></i></a>
+        <a href="https://discord.gg/uTXDkfGy">Discord</a>
+        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle dark mode" title="Toggle dark mode"><i data-lucide="sun-moon"></i></button>
+        <button class="nav-cta" id="nav-dashboard" type="button">Open Dashboard <i data-lucide="arrow-right"></i></button>
+      </nav>
+    </div>
   </header>
 
-  <section class="hero">
-    <h1 id="typewriter" class="typewriter"></h1>
-    <p>A beautiful GUI for Hugging Face + Google Colab.<br>
-      Load your favorite model in seconds and start coding –  
-      perfect for students & curious devs.</p>
+  <main>
+    <section class="wrap hero">
+      <div>
+        <h1>A notebook for models you can <em>actually run</em>.</h1>
+        <p class="hero-lede">
+          Claro.AI is a browser workbench for Hugging Face models and classical ML:
+          numbered cells, real Python, your own GPU keys. It reads like a code
+          editor, not a chat window.
+        </p>
 
-    <div class="drop-box">
-      🔽 Drop your Hugging Face model here<br><br>
-      <label class="file-label">
-        or <span class="browse-btn">browse</span> from files
-        <input type="file" id="modelFile" accept=".bin,.pt,.pth,.safetensors,.onnx" />
-      </label>
-      <div id="fileName" style="margin-top:10px; font-size:14px; color:#9eb2dd;"></div>
-    </div>
+        <div class="hero-actions">
+          <a class="btn-primary" href="dashboard.html">Open Dashboard <i data-lucide="arrow-right"></i></a>
+          <span class="hero-note">No install &middot; runs on your machine</span>
+        </div>
 
-    <div class="cta-buttons">
-      <button class="btn-primary" id="nav-dashboard">🚀 Open Dashboard</button>
-    </div>
-  </section>
+        <div class="slip">
+          <div class="slip-head"><i data-lucide="paperclip"></i> Model intake slip</div>
+          <label class="slip-drop">
+            <input type="file" id="modelFile" accept=".bin,.pt,.pth,.safetensors,.onnx" />
+            <i data-lucide="upload"></i>
+            <span class="slip-text"><strong>Drop a model file here</strong><br>or choose a local weight file</span>
+            <span class="slip-browse">Browse files</span>
+          </label>
+          <div id="fileName" role="status"></div>
+          <p class="slip-note">Weights stay on this device. Open the notebook and add a Model Cell to point at them.</p>
+        </div>
+      </div>
 
-  <section class="features">
-    <div class="feature">
-      <h3>🧠 Hugging Face Integration</h3>
-      <p>Instantly load models from Hugging Face. No config, no fuss. Just drag & go.</p>
-    </div>
-    <div class="feature">
-      <h3>📚 Built for Students</h3>
-      <p>Clean, friendly, and ready to teach. Use it in class or for self-learning.</p>
-    </div>
-    <div class="feature">
-      <h3>⚙️ Powered by Google Colab</h3>
-      <p>Free GPU access. Run models in the cloud, edit code visually, and learn fast.</p>
-    </div>
-    <div class="feature">
-      <h3>🎨 Customizable Workflow</h3>
-      <p>Import models, edit cells, monitor tokens, and control everything from one place.</p>
-    </div>
-    <div class="feature">
-      <h3>🌐 Works Anywhere</h3>
-      <p>Browser-only, no installs, runs great on various devices.</p>
-    </div>
-  </section>
+      <figure class="specimen" aria-label="A sample Claro.AI notebook page with three numbered cells">
+        <div class="specimen-cover">
+          <i data-lucide="book-open"></i>
+          <span class="specimen-name">sentiment-check.ipynb</span>
+          <span class="specimen-tag">Preview</span>
+        </div>
+        <div class="specimen-page">
+          <div class="s-cell s-cell--md">
+            <div class="s-head">
+              <span class="s-type"><i data-lucide="file-text"></i> Markdown</span>
+            </div>
+            <div class="s-body">
+              <p class="s-title">Sentiment, end to end</p>
+              <p>Fine-tune <code>distilbert-base-uncased</code> on IMDB, then test the result without leaving the page.</p>
+            </div>
+          </div>
+
+          <div class="s-cell">
+            <div class="s-head">
+              <span class="s-type"><i data-lucide="code"></i> Code</span>
+              <span class="s-run"><i data-lucide="play"></i> Run</span>
+            </div>
+            <div class="s-body" style="padding:0;">
+              <div class="s-code">
+                <div class="s-gutter">1<br>2<br>3<br>4<br>5</div>
+                <pre><span class="c-kw">from</span> transformers <span class="c-kw">import</span> pipeline
+
+clf <span class="c-punct">=</span> pipeline<span class="c-punct">(</span><span class="c-str">"sentiment-analysis"</span><span class="c-punct">,</span>
+    model<span class="c-punct">=</span><span class="c-str">"distilbert-base-uncased"</span><span class="c-punct">)</span>
+clf<span class="c-punct">(</span><span class="c-str">"the notebook actually runs"</span><span class="c-punct">)</span></pre>
+              </div>
+            </div>
+            <div class="s-output">[{'label': 'POSITIVE', 'score': 0.9997}]</div>
+          </div>
+
+          <div class="s-insert">insert cell</div>
+
+          <div class="s-cell s-cell--model">
+            <div class="s-head">
+              <span class="s-type"><i data-lucide="bot"></i> Model cell</span>
+              <span class="s-run" style="border-color: var(--rule-strong); color: var(--ink-2);">Select model</span>
+            </div>
+            <div class="s-body">
+              <div class="s-output-row"><span class="dot"></span> Loaded from Hugging Face &middot; 66.9M parameters</div>
+              <div class="s-tags">
+                <span class="s-tag">distilbert-base-uncased</span>
+                <span class="s-tag">text-classification</span>
+                <span class="s-tag">GPU: A10G</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </figure>
+    </section>
+
+    <section class="band wrap" aria-labelledby="run-heading">
+      <div class="band-head">
+        <h2 id="run-heading">How a run goes, from blank page to log</h2>
+        <p>Four steps, in order. Everything you need lives in one workspace.</p>
+      </div>
+      <ol class="ledger">
+        <li>
+          <span class="num">1</span>
+          <h3>Write a cell</h3>
+          <p>Code, Markdown, a model picker, or parameter sliders. Each cell gets a number, a type label, and a run button.</p>
+        </li>
+        <li>
+          <span class="num">2</span>
+          <h3>Pick a model</h3>
+          <p>Search text-only Hugging Face models up to 8B parameters, or bring a model you trained right here.</p>
+        </li>
+        <li>
+          <span class="num">3</span>
+          <h3>Run locally or on GPU</h3>
+          <p>Python runs in the browser through Pyodide. Heavier jobs use shared GPU or a provider key you supply.</p>
+        </li>
+        <li>
+          <span class="num">4</span>
+          <h3>Read the log</h3>
+          <p>Output appears in a plain monospace block; the console at the page foot keeps the raw trace.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="band wrap" aria-labelledby="contents-heading">
+      <div class="band-head">
+        <h2 id="contents-heading">What is bound into the notebook</h2>
+        <p>Seven tools, each one a cell or a panel away from the page you are working on.</p>
+      </div>
+      <div class="contents">
+        <article class="entry">
+          <span class="entry-icon"><i data-lucide="radar"></i></span>
+          <h3>Hugging Face discovery</h3>
+          <p>Trending models, new releases, Spaces, datasets, and the blog — browsable from the sidebar without opening a new tab.</p>
+        </article>
+        <article class="entry">
+          <span class="entry-icon"><i data-lucide="cpu"></i></span>
+          <h3>Python in the browser</h3>
+          <p>Code cells execute locally via Pyodide. No server round-trip for Python, and your scratch work stays in the page.</p>
+        </article>
+        <article class="entry">
+          <span class="entry-icon"><i data-lucide="key"></i></span>
+          <h3>Bring your own GPU</h3>
+          <p>Route model cells to RunPod Serverless or any OpenAI-compatible endpoint. Keys live in tab memory only, never on disk.</p>
+        </article>
+        <article class="entry">
+          <span class="entry-icon"><i data-lucide="bar-chart-3"></i></span>
+          <h3>Classical ML cells</h3>
+          <p>Dataset, split, preprocess, predictor, evaluate, and predict cells cover tabular sklearn work from upload to CSV.</p>
+        </article>
+        <article class="entry">
+          <span class="entry-icon"><i data-lucide="flask-conical"></i></span>
+          <h3>Experiments drawer</h3>
+          <p>Every predictor run is recorded on CPU. Reopen, rerun, clone, or compare runs side by side without ranking them.</p>
+        </article>
+        <article class="entry">
+          <span class="entry-icon"><i data-lucide="dumbbell"></i></span>
+          <h3>Training cells</h3>
+          <p>Fine-tune text or image models with guided settings, loss curves, LoRA adapters, and a test box on the same page.</p>
+        </article>
+        <article class="entry">
+          <span class="entry-icon"><i data-lucide="hard-drive"></i></span>
+          <h3>Storage manager</h3>
+          <p>Inspect cache usage and clear downloaded models, datasets, or temp files. Saved results and workspaces are left alone.</p>
+        </article>
+      </div>
+    </section>
+  </main>
 
   <footer>
-    © 2025 Claro.AI — Built by ごちゃん & friends.
+    <div class="wrap foot-inner">
+      <span>&copy; 2025 Claro.AI — Built by ごちゃん &amp; friends.</span>
+      <span class="colophon">Local-first &middot; browser workbench</span>
+    </div>
   </footer>
 
-  <!-- Typewriter -->
-  <script src="index-typewriter.js"></script>
-
-  <!-- Scroll reveal -->
-  <script src="index-scroll.js"></script>
-
-  <!-- File input listener -->
+  <script src="vendor/lucide.min.js"></script>
+  <script src="icons.js"></script>
   <script src="index-ui.js"></script>
-
-  <!-- Three.js sphere particles -->
-  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
-  <script src="index-particles.js"></script>
-
 </body>
 </html>

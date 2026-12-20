@@ -12,6 +12,14 @@
  */
 'use strict';
 
+// Chart.js cannot read CSS variables; palette mirrors design-tokens.css.
+if (typeof Chart !== 'undefined') {
+  Chart.defaults.color = '#6A6A6A';
+  Chart.defaults.borderColor = 'rgba(128,128,128,0.18)';
+  Chart.defaults.font.family = "'Public Sans', 'Helvetica Neue', Arial, sans-serif";
+  Chart.defaults.font.size = 11;
+}
+
 const ML_CELL_TYPES = ['dataset', 'split', 'preprocess', 'predictor', 'evaluate', 'predict'];
 const ML_CELL_LABELS = {
   dataset: '<i data-lucide="database"></i> Dataset', split: '<i data-lucide="git-branch"></i> Split', preprocess: '<i data-lucide="brush"></i> Preprocess',
@@ -773,8 +781,8 @@ function mlCorrHtml(corr) {
   corr.matrix.forEach((row, i) => {
     h += `<tr><th>${mlEsc(String(cols[i]).slice(0, 12))}</th>` + row.map((v) => {
       if (v === null) return `<td>—</td>`;
-      const a = Math.min(0.85, Math.abs(v));
-      const bg = v >= 0 ? `rgba(80,160,120,${a})` : `rgba(200,110,110,${a})`;
+      const a = Math.min(0.38, Math.abs(v) * 0.38);
+      const bg = v >= 0 ? `rgba(0,95,184,${a})` : `rgba(198,40,40,${a})`;
       return `<td style="background:${bg}">${v.toFixed(2)}</td>`;
     }).join('') + `</tr>`;
   });
@@ -804,14 +812,14 @@ function mlRenderExploreCharts(cell) {
       const t = p.target_distribution.values || [];
       mlChart(`ml-target-${cell.id}`, {
         type: 'bar',
-        data: { labels: t.map((v) => String(v.value)), datasets: [{ data: t.map((v) => v.count), backgroundColor: '#4a6fa5' }] },
+        data: { labels: t.map((v) => String(v.value)), datasets: [{ data: t.map((v) => v.count), backgroundColor: '#005FB8' }] },
         options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } },
       });
     }
     if (p.scatter && p.scatter.points) {
       mlChart(`ml-scatter-${cell.id}`, {
         type: 'scatter',
-        data: { datasets: [{ data: p.scatter.points.map((pt) => ({ x: pt[0], y: pt[1] })), backgroundColor: '#7ca673' }] },
+        data: { datasets: [{ data: p.scatter.points.map((pt) => ({ x: pt[0], y: pt[1] })), backgroundColor: '#6E8F3A' }] },
         options: { plugins: { legend: { display: false } } },
       });
     }
@@ -831,7 +839,7 @@ function mlDrawHistogram(cellId, silent) {
     `${mlNum(b)}–${mlNum(s.histogram.bins[i + 1])}`);
   mlChart(`ml-hist-${cellId}`, {
     type: 'bar',
-    data: { labels, datasets: [{ data: s.histogram.counts, backgroundColor: '#4a6fa5' }] },
+    data: { labels, datasets: [{ data: s.histogram.counts, backgroundColor: '#005FB8' }] },
     options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } },
   });
 }
@@ -1371,19 +1379,19 @@ function mlRenderEvaluateCharts(cell) {
     if (!m) return;
     if (m.roc_curve) {
       mlChart(`ml-roc-${id}`, { type: 'line',
-        data: { labels: m.roc_curve.fpr, datasets: [{ label: 'ROC', data: m.roc_curve.fpr.map((x, i) => ({ x, y: m.roc_curve.tpr[i] })), borderColor: '#4a6fa5', pointRadius: 0 }, { label: 'chance', data: [{ x: 0, y: 0 }, { x: 1, y: 1 }], borderColor: '#8a8a8a', borderDash: [4, 4], pointRadius: 0 }] },
+        data: { labels: m.roc_curve.fpr, datasets: [{ label: 'ROC', data: m.roc_curve.fpr.map((x, i) => ({ x, y: m.roc_curve.tpr[i] })), borderColor: '#005FB8', pointRadius: 0 }, { label: 'chance', data: [{ x: 0, y: 0 }, { x: 1, y: 1 }], borderColor: '#8A8A8A', borderDash: [4, 4], pointRadius: 0 }] },
         options: { plugins: { legend: { display: true } }, scales: { x: { min: 0, max: 1 }, y: { min: 0, max: 1 } } } });
     }
     if (m.pr_curve) {
       mlChart(`ml-pr-${id}`, { type: 'line',
-        data: { labels: m.pr_curve.recall, datasets: [{ label: 'PR', data: m.pr_curve.recall.map((x, i) => ({ x, y: m.pr_curve.precision[i] })), borderColor: '#7ca673', pointRadius: 0 }] },
+        data: { labels: m.pr_curve.recall, datasets: [{ label: 'PR', data: m.pr_curve.recall.map((x, i) => ({ x, y: m.pr_curve.precision[i] })), borderColor: '#2E7D32', pointRadius: 0 }] },
         options: { plugins: { legend: { display: true } }, scales: { x: { min: 0, max: 1 }, y: { min: 0, max: 1 } } } });
     }
     const imp = cell.ml.result.metrics.importance;
     if (imp && imp.features) {
       const top = imp.features.slice(0, 12);
       mlChart(`ml-imp-${id}`, { type: 'bar',
-        data: { labels: top.map((r) => r.feature), datasets: [{ data: top.map((r) => r.value), backgroundColor: '#4a6fa5' }] },
+        data: { labels: top.map((r) => r.feature), datasets: [{ data: top.map((r) => r.value), backgroundColor: '#005FB8' }] },
         options: { indexAxis: 'y', plugins: { legend: { display: false } } } });
     }
   } catch (_) {}
@@ -1501,7 +1509,8 @@ const ML_CELL_BUILDERS = {
 
 function buildMlCellElement(cell) {
   const div = document.createElement('div');
-  div.className = 'notebook-cell ml-cell';
+  div.className = 'notebook-cell ml-cell cell--ml';
+  div.classList.add('cell--' + ((cell.ml && cell.ml.kind) || 'dataset'));
   div.id = `cell-${cell.id}`;
   const label = ML_CELL_LABELS[(cell.ml || {}).kind] || 'ML Cell';
   const runLabel = cell.ml.kind === 'predictor' ? '<i data-lucide="play"></i> Train' :
@@ -1714,12 +1723,12 @@ function mlRenderPanelCharts(rec) {
     if (!m) return;
     if (m.roc_curve) {
       mlChart('ml-roc-panel', { type: 'line',
-        data: { labels: m.roc_curve.fpr, datasets: [{ label: 'ROC', data: m.roc_curve.fpr.map((x, i) => ({ x, y: m.roc_curve.tpr[i] })), borderColor: '#4a6fa5', pointRadius: 0 }] },
+        data: { labels: m.roc_curve.fpr, datasets: [{ label: 'ROC', data: m.roc_curve.fpr.map((x, i) => ({ x, y: m.roc_curve.tpr[i] })), borderColor: '#005FB8', pointRadius: 0 }] },
         options: { plugins: { legend: { display: true } } } });
     }
     if (m.pr_curve) {
       mlChart('ml-pr-panel', { type: 'line',
-        data: { labels: m.pr_curve.recall, datasets: [{ label: 'PR', data: m.pr_curve.recall.map((x, i) => ({ x, y: m.pr_curve.precision[i] })), borderColor: '#7ca673', pointRadius: 0 }] },
+        data: { labels: m.pr_curve.recall, datasets: [{ label: 'PR', data: m.pr_curve.recall.map((x, i) => ({ x, y: m.pr_curve.precision[i] })), borderColor: '#2E7D32', pointRadius: 0 }] },
         options: { plugins: { legend: { display: true } } } });
     }
   } catch (_) {}

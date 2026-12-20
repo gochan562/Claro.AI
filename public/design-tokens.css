@@ -487,6 +487,8 @@ code, kbd, samp, pre { font-family: var(--font-mono); }
   min-height: 100vh;
   padding: 26px clamp(16px, 2.6vw, 36px) 64px;
   background: var(--paper);
+}
+
 .main-content:focus { outline: none; }
 .section { max-width: 1180px; margin: 0 auto; }
 

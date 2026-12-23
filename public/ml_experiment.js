@@ -26,6 +26,28 @@ const ML_CELL_LABELS = {
   predictor: '<i data-lucide="git-fork"></i> Predictor', evaluate: '<i data-lucide="bar-chart-3"></i> Evaluate', predict: '<i data-lucide="scan-search"></i> Predict',
 };
 
+// Orientation aid only — cells remain independently create/configure/run-able.
+const ML_PIPELINE = [
+  { key: 'dataset', label: 'Dataset', note: 'Load and inspect data; choose the target and features.' },
+  { key: 'split', label: 'Split', note: 'Create train, validation and test subsets.' },
+  { key: 'preprocess', label: 'Preprocess', note: 'Impute, scale, encode and select features.' },
+  { key: 'predictor', label: 'Predictor', note: 'Choose a model and train it.' },
+  { key: 'evaluate', label: 'Evaluate', note: 'Measure performance on held-out data.' },
+  { key: 'predict', label: 'Predict', note: 'Run the fitted pipeline on new rows.' },
+];
+
+function mlPipelineHtml(kind) {
+  const current = Math.max(0, ML_PIPELINE.findIndex((s) => s.key === kind));
+  const steps = ML_PIPELINE.map((s, i) =>
+    `<span class="ml-pipe-step${i === current ? ' is-current' : ''}"${i === current ? ' aria-current="step"' : ''}>${mlEsc(s.label)}</span>` +
+    (i < ML_PIPELINE.length - 1 ? '<span class="ml-pipe-sep" aria-hidden="true">→</span>' : '')
+  ).join('');
+  return `<div class="ml-pipeline" role="list" aria-label="Classical ML workflow">` +
+    steps +
+    `<span class="ml-help-tooltip" data-tooltip="Typical flow: Dataset → Split → Preprocess → Predictor → Evaluate → Predict. Cells are independent: you can insert, configure and run them in any order, and later cells can reuse earlier outputs.">?</span>` +
+    `</div>`;
+}
+
 function mlEsc(v) {
   return String(v == null ? '' : v)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -133,6 +155,26 @@ const ML_PARAM_SCHEMAS = {
 const ML_SCORING = {
   classification: ['f1_macro', 'f1_weighted', 'accuracy', 'balanced_accuracy', 'roc_auc', 'average_precision', 'neg_log_loss'],
   regression: ['r2', 'neg_mae', 'neg_mse', 'neg_rmse'],
+};
+
+const ML_MODEL_HELP = {
+  LogisticRegression: 'Linear baseline with interpretable coefficients; good for roughly linear problems.',
+  DecisionTreeClassifier: 'Rule-based tree that is easy to interpret but can overfit.',
+  RandomForestClassifier: 'Ensemble of trees; a strong general-purpose default.',
+  GradientBoostingClassifier: 'Sequential tree boosting with strong accuracy; slower to train.',
+  HistGradientBoostingClassifier: 'Histogram-based boosting that is fast on larger tabular data.',
+  SVC: 'Margin-based classifier that can work well in smaller, high-dimensional spaces.',
+  KNeighborsClassifier: 'Instance-based model that predicts from nearby examples.',
+  GaussianNB: 'Fast probabilistic baseline that assumes feature independence.',
+  LinearRegression: 'Linear baseline with interpretable coefficients.',
+  Ridge: 'Linear model with L2 regularization to control complexity.',
+  Lasso: 'Linear model with L1 regularization that can shrink features to zero.',
+  DecisionTreeRegressor: 'Rule-based regression tree; easy to interpret but can overfit.',
+  RandomForestRegressor: 'Ensemble of regression trees; a strong general-purpose default.',
+  GradientBoostingRegressor: 'Sequential tree boosting with strong accuracy; slower to train.',
+  HistGradientBoostingRegressor: 'Histogram-based boosting that is fast on larger tabular data.',
+  SVR: 'Margin-based regressor that can work well in smaller, high-dimensional spaces.',
+  KNeighborsRegressor: 'Instance-based regressor that predicts from nearby examples.',
 };
 
 // ── Notebook integration helpers (dashboard-app.js owns the registry) ──
@@ -254,37 +296,76 @@ function mlStatusChip(cell) {
   return `<span class="ml-status ml-status-${map[s] || 'idle'}">${mlEsc(s)}</span>`;
 }
 
+function mlOnDatasetSourceChange(cellId) {
+  const cell = mlFindCell(cellId);
+  if (!cell) return;
+  const el = document.getElementById(`cell-${cellId}`);
+  const sel = el && el.querySelector('[data-ml-field="source"]');
+  if (sel) cell.ml.source = sel.value;
+  mlSaveAndRenderLite(cellId);
+}
+
 // ── Dataset cell ──
 function mlDatasetBody(cell) {
   const m = cell.ml;
-  let h = `<div class="ml-row">` +
-    `<label>Source ${mlSelect('source', [['upload', 'CSV/TSV/JSON upload'], ['huggingface', 'Hugging Face dataset']], m.source)}</label>`;
+  let h = `<div class="ml-section">
+    <div class="ml-section-label">Import data<span class="ml-help-tooltip" data-tooltip="Upload a local CSV/TSV/JSON file or choose a Hugging Face dataset. The app stores a profile — counts, previews and aggregates — and uses raw rows when you train or predict.">?</span></div>
+    <div class="ml-row"><label>Source <select class="ml-input" data-ml-field="source" onchange="mlOnDatasetSourceChange(${cell.id})">` +
+    [['upload', 'CSV/TSV/JSON upload'], ['huggingface', 'Hugging Face dataset']].map((o) =>
+      `<option value="${o[0]}"${String(o[0]) === String(m.source) ? ' selected' : ''}>${mlEsc(o[1])}</option>`).join('') +
+    `</select></label></div>`;
   if (m.source === 'upload') {
-    h += `<label>File <input type="file" data-ml-file="${cell.id}" accept=".csv,.tsv,.tab,.json"></label>` +
-      `<button class="cell-btn" onclick="mlUploadDataset(${cell.id})">Upload</button>`;
+    h += `<div class="ml-row"><label>File <input type="file" data-ml-file="${cell.id}" accept=".csv,.tsv,.tab,.json"></label>` +
+      `<button class="cell-btn" onclick="mlUploadDataset(${cell.id})">Upload</button></div>`;
   } else {
     h += mlHfBrowserHtml(cell);
   }
   h += `</div>`;
+
   if (!m.profile) {
-    return h + `<div class="ml-hint">Upload a CSV/TSV/JSON file or reference a Hugging Face dataset to inspect it.</div>`;
+    h += `<div class="ml-empty"><i data-lucide="database"></i><div><strong>No dataset loaded</strong><span>Import a file or dataset above. You'll immediately see the source, row/column counts, duplicates, the target column and which features are selected before you train.</span></div></div>`;
+    return h;
   }
+
   const p = m.profile;
-  h += `<div class="ml-summary"><strong>${mlEsc(m.source === 'huggingface' ? m.dataset_id : m.filename)}</strong> · ` +
-    `${p.row_count} rows × ${p.column_count} cols · ${p.duplicate_rows} duplicates` +
-    (p.truncated ? ' · <em>truncated to server row cap</em>' : '') + `</div>`;
-  h += `<div class="ml-row"><label>Target ${mlSelect('target_column', [['', '(choose target)']].concat(p.columns.map((c) => [c, c])), m.target_column)}</label>` +
-    `<button class="cell-btn" onclick="mlSaveDatasetConfig(${cell.id})">Save selection</button>` +
-    `<button class="cell-btn" onclick="mlToggleExplore(${cell.id})">${m.exploreOpen ? 'Hide explorer' : 'Explore'}</button></div>`;
-  h += `<div class="ml-row"><span class="ml-label">Features (unchecked = all non-target):</span></div><div class="ml-cols">` +
-    p.columns.map((c) => {
-      const checked = !m.feature_columns || m.feature_columns.includes(c);
-      const locked = c === m.target_column;
-      return `<label class="ml-check"><input type="checkbox" data-ml-feature="${mlEsc(c)}"${checked && !locked ? ' checked' : ''}${locked ? ' disabled' : ''}> ${mlEsc(c)}</label>`;
-    }).join('') + `</div>`;
-  h += `<div class="ml-row"><label>Drop columns (comma-separated) ${mlTextInput('drop_columns', (m.view.drop_columns || []).join(', '), 'col_a, col_b', '220px')}</label>` +
-    `<label>Sample rows ${mlTextInput('sample_n', (m.view.sample && m.view.sample.n) || '', 'e.g. 1000', '110px')}</label>` +
-    `<button class="cell-btn" onclick="mlRefreshProfile(${cell.id})">Apply view</button></div>`;
+  const name = m.source === 'huggingface' ? m.dataset_id : m.filename;
+  const allNonTarget = (p.columns || []).filter((c) => c !== m.target_column);
+  const featureCount = m.feature_columns ? m.feature_columns.length : allNonTarget.length;
+  h += `<div class="ml-dataset-summary">
+    <div class="ml-ds-head">
+      <div class="ml-ds-id"><strong>${mlEsc(name)}</strong><span>${m.source === 'huggingface' ? 'Hugging Face' : 'Local file'}${m.hf_title ? ' · ' + mlEsc(m.hf_title) : ''}</span></div>
+      <div class="ml-ds-stats">
+        <span><strong>${p.row_count}</strong> rows</span>
+        <span><strong>${p.column_count}</strong> columns</span>
+        ${p.duplicate_rows ? `<span><strong>${p.duplicate_rows}</strong> duplicates</span>` : ''}
+        ${p.truncated ? '<span>truncated to server cap</span>' : ''}
+      </div>
+    </div>
+    <div class="ml-row">
+      <label>Target ${mlSelect('target_column', [['', '(choose target)']].concat((p.columns || []).map((c) => [c, c])), m.target_column)}</label>
+      <button class="cell-btn" onclick="mlSaveDatasetConfig(${cell.id})">Save selection</button>
+      <button class="cell-btn" onclick="mlToggleExplore(${cell.id})">${m.exploreOpen ? 'Hide explorer' : 'Explore data'}</button>
+    </div>
+    <div class="ml-features">
+      <div class="ml-features-head"><span>Features</span><span class="ml-hint">${featureCount} of ${allNonTarget.length} non-target columns · unchecked = all</span></div>
+      <div class="ml-cols">${(p.columns || []).map((c) => {
+        const checked = !m.feature_columns || m.feature_columns.includes(c);
+        const locked = c === m.target_column;
+        return `<label class="ml-check"><input type="checkbox" data-ml-feature="${mlEsc(c)}"${checked && !locked ? ' checked' : ''}${locked ? ' disabled' : ''}> ${mlEsc(c)}${locked ? ' <em>(target)</em>' : ''}</label>`;
+      }).join('')}</div>
+    </div>
+    <details class="ml-advanced">
+      <summary>Advanced: drop columns &amp; sampling</summary>
+      <div class="ml-advanced-panel">
+        <div class="ml-row">
+          <label>Drop columns ${mlTextInput('drop_columns', (m.view.drop_columns || []).join(', '), 'col_a, col_b', '220px')}</label>
+          <label>Sample rows ${mlTextInput('sample_n', (m.view.sample && m.view.sample.n) || '', 'e.g. 1000', '110px')}</label>
+          <button class="cell-btn" onclick="mlRefreshProfile(${cell.id})">Apply view</button>
+        </div>
+        <div class="ml-hint">Dropping columns or sampling changes the view used by downstream splits and training. Apply the view, then save the dataset selection.</div>
+      </div>
+    </details>
+  </div>`;
   if (m.exploreOpen) h += mlExploreHtml(cell);
   return h;
 }
@@ -312,12 +393,6 @@ async function mlUploadDataset(cellId) {
   } catch (e) {
     mlSetStatus(cell, 'error', e.message);
   }
-}
-
-// Full dataset-cell body renderer (also used for lightweight single-cell
-// re-renders that preserve scroll position and input focus).
-function mlDatasetBodyInner(cell) {
-  return mlDatasetBody(cell);
 }
 
 // ── Hugging Face dataset browser (metadata only; contents load on demand) ──
@@ -592,7 +667,7 @@ function mlRerenderCell(cellId) {
     if (!cell) return;
     const body = document.querySelector(`#cell-${cellId} .ml-cell-body`);
     if (!body || cell.ml.kind !== 'dataset') return;
-    body.innerHTML = mlDatasetBodyInner(cell);
+    body.innerHTML = mlDatasetBody(cell);
   } catch (_) {}
 }
 
@@ -703,56 +778,93 @@ function mlToggleExplore(cellId) {
 }
 
 // ── Data explorer (aggregates only — raw rows never leave the profile) ──
+function mlExploreSection(title, hint, body, open) {
+  return `<details class="ml-ex-sec${open ? ' is-open' : ''}"${open ? ' open' : ''}>` +
+    `<summary><span class="ml-ex-title">${title}</span><span class="ml-ex-hint">${hint}</span></summary>` +
+    `<div class="ml-ex-body">${body}</div></details>`;
+}
+
 function mlExploreHtml(cell) {
   const p = cell.ml.profile;
-  let h = `<div class="ml-explore"><h4>Data explorer</h4>`;
-  h += `<div class="ml-sec"><strong>Preview</strong> (first rows)<div class="ml-table-wrap"><table class="ml-table"><thead><tr>` +
-    p.columns.map((c) => `<th>${mlEsc(c)}</th>`).join('') + `</tr></thead><tbody>` +
-    (p.preview || []).slice(0, 10).map((r) =>
-      `<tr>${p.columns.map((c) => `<td>${mlEsc(r[c])}</td>`).join('')}</tr>`).join('') +
-    `</tbody></table></div></div>`;
-  h += `<div class="ml-sec"><strong>Columns</strong><div class="ml-table-wrap"><table class="ml-table"><thead><tr>` +
+  const cols = p.columns || [];
+  const previewRows = (p.preview || []).slice(0, 10);
+  const previewTable = `<div class="ml-table-wrap"><table class="ml-table"><thead><tr>` +
+    cols.map((c) => `<th>${mlEsc(c)}</th>`).join('') + `</tr></thead><tbody>` +
+    (previewRows.length
+      ? previewRows.map((r) => `<tr>${cols.map((c) => `<td>${mlEsc(r[c])}</td>`).join('')}</tr>`).join('')
+      : `<tr><td colspan="${Math.max(1, cols.length)}"><em>No preview rows returned.</em></td></tr>`) +
+    `</tbody></table></div>`;
+
+  const columnTable = `<div class="ml-table-wrap"><table class="ml-table"><thead><tr>` +
     `<th>column</th><th>type</th><th>missing</th><th>unique</th><th>details</th></tr></thead><tbody>` +
     (p.column_metadata || []).map((m) => {
       const det = m.kind === 'numeric' && m.mean !== undefined
         ? `mean ${mlNum(m.mean)} · std ${mlNum(m.std)} · min ${mlNum(m.min)} · max ${mlNum(m.max)}`
         : ((m.top_values || []).slice(0, 3).map((t) => `${mlEsc(t.value)} (${t.count})`).join(', ') || '—');
       return `<tr><td>${mlEsc(m.name)}</td><td>${mlEsc(m.kind)}</td><td>${m.missing}</td><td>${m.unique}</td><td>${det}</td></tr>`;
-    }).join('') + `</tbody></table></div></div>`;
-  if (p.numeric_summary && Object.keys(p.numeric_summary).length) {
-    const nums = Object.keys(p.numeric_summary);
+    }).join('') + `</tbody></table></div>`;
+
+  let h = `<div class="ml-explore" data-ml-cell="${cell.id}">
+    <div class="ml-explore-head"><h4>Data explorer</h4><span class="ml-hint">Aggregates only · previews are limited</span></div>`;
+
+  h += mlExploreSection('Preview', 'first 10 rows', previewTable, true);
+  h += mlExploreSection('Columns', 'type, missing, unique', columnTable, true);
+
+  const nums = Object.keys(p.numeric_summary || {});
+  if (nums.length) {
     const first = nums[0];
-    h += `<div class="ml-sec"><strong>Distribution</strong> ` +
-      `<label>Column ${mlSelect('hist_col_' + cell.id, nums, first)}</label> ` +
-      `<button class="cell-btn" onclick="mlDrawHistogram(${cell.id})">Draw</button>` +
-      `<canvas id="ml-hist-${cell.id}" height="120"></canvas></div>`;
-    h += `<div class="ml-sec"><strong>Box plot</strong><div class="ml-boxplot">${mlBoxHtml(p)}</div></div>`;
-    if (p.scatter && p.scatter.points && p.scatter.points.length) {
-      h += `<div class="ml-sec"><strong>Scatter: ${mlEsc(p.scatter.x)} × ${mlEsc(p.scatter.y)}</strong>` +
-        `<canvas id="ml-scatter-${cell.id}" height="140"></canvas></div>`;
-    }
-    if (p.correlation && p.correlation.columns.length > 1) {
-      h += `<div class="ml-sec"><strong>Correlation</strong><div class="ml-table-wrap">` +
-        mlCorrHtml(p.correlation) + `</div></div>`;
-    }
+    h += mlExploreSection('Distributions', 'numeric histograms',
+      `<div class="ml-row"><label>Column ${mlSelect('hist_col_' + cell.id, nums, first)}</label>` +
+      `<button class="cell-btn" onclick="mlDrawHistogram(${cell.id})">Draw</button></div>` +
+      `<canvas id="ml-hist-${cell.id}" height="120"></canvas>`, false);
+
+    h += mlExploreSection('Box plots', 'numeric ranges',
+      `<div class="ml-boxplot">${mlBoxHtml(p)}</div>`, false);
   }
+
+  if (p.scatter && p.scatter.points && p.scatter.points.length) {
+    h += mlExploreSection('Scatter', `${mlEsc(p.scatter.x)} × ${mlEsc(p.scatter.y)}`,
+      `<canvas id="ml-scatter-${cell.id}" height="140"></canvas>`, false);
+  }
+
+  if (p.correlation && p.correlation.columns.length > 1) {
+    h += mlExploreSection('Correlations', 'numeric column pairs',
+      `<div class="ml-table-wrap">${mlCorrHtml(p.correlation)}</div>`, false);
+  }
+
   if (p.categorical_summary && Object.keys(p.categorical_summary).length) {
     const cats = Object.keys(p.categorical_summary).slice(0, 6);
-    h += `<div class="ml-sec"><strong>Categories</strong>` +
-      cats.map((c) => {
-        const s = p.categorical_summary[c];
-        return `<div>${mlEsc(c)} <em>(${(s.unique || 0)} unique)</em>: ` +
-          (s.values || []).slice(0, 5).map((t) => `${mlEsc(String(t.value))} (${t.count})`).join(', ') + `</div>`;
-      }).join('') + `</div>`;
+    const body = cats.map((c) => {
+      const s = p.categorical_summary[c];
+      return `<div class="ml-cat-row"><strong>${mlEsc(c)}</strong> <em>(${(s.unique || 0)} unique)</em>: ` +
+        (s.values || []).slice(0, 5).map((t) => `${mlEsc(String(t.value))} (${t.count})`).join(', ') + `</div>`;
+    }).join('');
+    h += mlExploreSection('Categorical summaries', 'top values', body, false);
   }
+
   if (p.target_distribution) {
-    h += `<div class="ml-sec"><strong>Target: ${mlEsc(p.target_distribution.column)}</strong>` +
-      `<canvas id="ml-target-${cell.id}" height="110"></canvas></div>`;
+    h += mlExploreSection('Target distribution', mlEsc(p.target_distribution.column),
+      `<canvas id="ml-target-${cell.id}" height="110"></canvas>`, false);
   }
+
   h += `</div>`;
   setTimeout(() => mlRenderExploreCharts(cell), 0);
   return h;
 }
+
+// Redraw explorer charts when a section is opened (closed canvases have no size yet).
+document.addEventListener('toggle', (e) => {
+  const el = e.target;
+  if (!el || !el.matches || !el.matches('details.ml-ex-sec')) return;
+  if (!el.open) return;
+  const root = el.closest('[data-ml-cell]');
+  if (!root) return;
+  const id = root.getAttribute('data-ml-cell');
+  setTimeout(() => {
+    const cell = mlFindCell(id);
+    if (cell) mlRenderExploreCharts(cell);
+  }, 0);
+}, true);
 
 function mlNum(v) {
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return '—';
@@ -854,42 +966,88 @@ function mlDatasetOptions(selectedId) {
   return mlSelect('dataset_cell_id', opts, selectedId || '');
 }
 
+function mlOnSplitStrategyChange(cellId) {
+  const cell = mlFindCell(cellId);
+  if (!cell) return;
+  const el = document.getElementById(`cell-${cellId}`);
+  const strategyEl = el && el.querySelector('[data-ml-field="strategy"]');
+  const strategy = strategyEl ? strategyEl.value : cell.ml.strategy;
+  const train = el && el.querySelector('[data-ml-field="train_frac"]');
+  const val = el && el.querySelector('[data-ml-field="val_frac"]');
+  const test = el && el.querySelector('[data-ml-field="test_frac"]');
+  if (strategy === 'train_test') {
+    if (train) train.value = '80';
+    if (test) test.value = '20';
+    if (val) val.value = '0';
+  } else if (strategy === 'train_val_test' || strategy === 'time' || strategy === 'official') {
+    const t = Number(train && train.value) || 0;
+    const v = Number(val && val.value) || 0;
+    const te = Number(test && test.value) || 0;
+    if (v === 0 || Math.abs(t + v + te - 100) > 0.001) {
+      if (train) train.value = '70';
+      if (val) val.value = '15';
+      if (test) test.value = '15';
+    }
+  }
+  mlSaveSplitConfig(cellId);
+}
+
 function mlSplitBody(cell) {
   const m = cell.ml;
-  let h = `<div class="ml-row"><label>Dataset ${mlDatasetOptions(m.dataset_cell_id)}</label>` +
-    `<label>Strategy ${mlSelect('strategy', [['train_val_test', 'train / validation / test'], ['train_test', 'train / test'], ['official', 'official splits'], ['time', 'time-based']], m.strategy)}</label></div>`;
-  if (m.strategy === 'official') {
-    h += `<div class="ml-row"><label>Split column ${mlTextInput('split_column', m.split_column, 'e.g. split', '160px')}</label></div>`;
-  } else if (m.strategy === 'time') {
-    h += `<div class="ml-row"><label>Time column ${mlTextInput('time_column', m.time_column, 'e.g. date', '160px')}</label></div>`;
-  }
-  h += `<div class="ml-row"><label>Train % ${mlTextInput('train_frac', m.train_frac, '', '70px')}</label>` +
-    (m.strategy === 'train_val_test' ? `<label>Validation % ${mlTextInput('val_frac', m.val_frac, '', '70px')}</label>` : '') +
-    `<label>Test % ${mlTextInput('test_frac', m.test_frac, '', '70px')}</label>` +
-    `<label>Seed ${mlTextInput('seed', m.seed, '', '90px')}</label></div>`;
-  h += `<div class="ml-row">${mlCheckbox('shuffle', m.shuffle, 'Shuffle')} ${mlCheckbox('stratify', m.stratify, 'Stratify (classification)')}` +
-    `<label>Group column ${mlTextInput('group_column', m.group_column, '(optional)', '140px')}</label>` +
-    `<button class="cell-btn" onclick="mlSaveSplitConfig(${cell.id})">Save</button>` +
-    `<button class="cell-btn run" onclick="mlPreviewSplit(${cell.id})">Preview split</button></div>`;
+  const ds = m.dataset_cell_id ? mlFindCell(m.dataset_cell_id) : null;
+  const isTVT = m.strategy === 'train_val_test';
+  const prop = (label, id, val) =>
+    `<div class="ml-prop"><span>${label}</span><input class="ml-input" data-ml-field="${id}" value="${mlEsc(val === undefined || val === null ? '' : val)}" style="width:70px"><span>%</span></div>`;
+
+  let previewHtml = '';
   if (m.preview) {
     const c = m.preview.counts || {};
-    h += `<div class="ml-summary">train <strong>${c.train || 0}</strong> · ` +
+    previewHtml = `<div class="ml-preview"><div class="ml-preview-head"><strong>Split preview</strong><span>${mlEsc(m.preview.notes && m.preview.notes.length ? m.preview.notes.join('; ') : 'row counts by split')}</span></div>` +
+      `<div class="ml-summary">train <strong>${c.train || 0}</strong> · ` +
       (c.validation !== undefined ? `validation <strong>${c.validation}</strong> · ` : '') +
-      `test <strong>${c.test || 0}</strong>` +
-      ((m.preview.notes || []).length ? ` <em>(${(m.preview.notes || []).map(mlEsc).join('; ')})</em>` : '') + `</div>`;
+      `test <strong>${c.test || 0}</strong></div>`;
     if (m.preview.classes && Object.keys(m.preview.classes).length) {
       const parts = Object.keys(m.preview.classes);
-      h += `<div class="ml-table-wrap"><table class="ml-table"><thead><tr><th>class</th>` +
-        parts.map((p2) => `<th>${mlEsc(p2)}</th>`).join('') + `</tr></thead><tbody>`;
       const labels = [...new Set(parts.flatMap((p2) => (m.preview.classes[p2] || []).map((r) => r.value)))];
-      h += labels.map((lab) => `<tr><td>${mlEsc(lab)}</td>` + parts.map((p2) => {
-        const row = (m.preview.classes[p2] || []).find((r) => r.value === lab);
-        return `<td>${row ? row.count : 0}</td>`;
-      }).join('') + `</tr>`).join('') + `</tbody></table></div>`;
+      previewHtml += `<div class="ml-table-wrap"><table class="ml-table"><thead><tr><th>class</th>` +
+        parts.map((p2) => `<th>${mlEsc(p2)}</th>`).join('') + `</tr></thead><tbody>` +
+        labels.map((lab) => `<tr><td>${mlEsc(lab)}</td>` + parts.map((p2) => {
+          const row = (m.preview.classes[p2] || []).find((r) => r.value === lab);
+          return `<td>${row ? row.count : 0}</td>`;
+        }).join('') + `</tr>`).join('') + `</tbody></table></div>`;
     }
-  } else {
-    h += `<div class="ml-hint">Save, then Preview split to see row counts and class balance. The test split is never used for tuning.</div>`;
+    previewHtml += `</div>`;
   }
+
+  let h = `<div class="ml-section">
+    <div class="ml-section-label">Split data<span class="ml-help-tooltip" data-tooltip="Create train, validation and test subsets. Train fits the model, validation tunes settings, and test gives a final score. Cells are independent — you can change the strategy or split any time.">?</span></div>
+    <div class="ml-row"><label>Dataset ${mlDatasetOptions(m.dataset_cell_id)}</label><label>Strategy <select class="ml-input" data-ml-field="strategy" onchange="mlOnSplitStrategyChange(${cell.id})">${[['train_val_test', 'train / validation / test'], ['train_test', 'train / test'], ['official', 'official splits'], ['time', 'time-based']].map((o) => `<option value="${o[0]}"${String(o[0]) === String(m.strategy) ? ' selected' : ''}>${mlEsc(o[1])}</option>`).join('')}</select></label></div>
+    <div class="ml-split-proportions">
+      ${prop('Train', 'train_frac', m.train_frac)}
+      <div class="ml-prop${isTVT ? '' : ' is-inactive'}"${isTVT ? '' : ' hidden'}>${prop('Validation', 'val_frac', m.val_frac)}</div>
+      ${prop('Test', 'test_frac', m.test_frac)}
+    </div>
+    <div class="ml-hint"><strong>Train</strong> fits the model. <strong>Validation</strong> tunes settings. <strong>Test</strong> gives the final score and is never used for tuning.${isTVT ? '' : ' Validation applies to train/validation/test splits.'}</div>
+    <div class="ml-row"><button class="cell-btn" onclick="mlSaveSplitConfig(${cell.id})">Save</button><button class="cell-btn run" onclick="mlPreviewSplit(${cell.id})">Preview split</button></div>
+    ${!ds ? `<div class="ml-next"><i data-lucide="git-branch"></i><div><strong>Choose a Dataset Cell</strong><span>A split needs a loaded dataset. Select one above, then save and preview row counts and class balance.</span></div></div>` : (!ds.ml.workspace_id ? `<div class="ml-warn"><i data-lucide="triangle-alert"></i><span>This dataset cell has no profile yet — load it before previewing a split.</span></div>` : '')}
+    ${previewHtml || `<div class="ml-hint">Save, then Preview split to see row counts and class balance. The test split is never used for tuning.</div>`}
+  </div>
+  <details class="ml-advanced">
+    <summary>Advanced: columns, shuffling &amp; seed</summary>
+    <div class="ml-advanced-panel">
+      <div class="ml-row">
+        <label>Group column ${mlTextInput('group_column', m.group_column, '(optional)', '140px')}</label>
+        <label>Time column ${mlTextInput('time_column', m.time_column, 'e.g. date', '160px')}</label>
+        <label>Split column ${mlTextInput('split_column', m.split_column, 'e.g. split', '160px')}</label>
+      </div>
+      <div class="ml-row">
+        ${mlCheckbox('shuffle', m.shuffle, 'Shuffle rows')}
+        ${mlCheckbox('stratify', m.stratify, 'Stratify (classification)')}
+        <label>Seed ${mlTextInput('seed', m.seed, '', '90px')}</label>
+      </div>
+      <div class="ml-hint">Split column is used by official splits; time column by time-based splits. Group/time columns keep related rows together. Shuffle and stratification control row order and class balance; the seed makes splits reproducible.</div>
+    </div>
+  </details>`;
   return h;
 }
 
@@ -919,7 +1077,7 @@ function mlSplitPayload(cell) {
   return {
     strategy: m.strategy,
     train_frac: pct(m.train_frac, 0.7),
-    val_frac: m.strategy === 'train_val_test' ? pct(m.val_frac, 0.15) : 0,
+    val_frac: m.strategy === 'train_val_test' || m.strategy === 'time' ? pct(m.val_frac, 0.15) : 0,
     test_frac: pct(m.test_frac, m.strategy === 'train_test' ? 0.2 : 0.15),
     seed: m.seed === '' || m.seed == null ? 42 : Number(m.seed),
     shuffle: !!m.shuffle,
@@ -968,24 +1126,40 @@ function mlPreprocessBody(cell) {
   const prof = ds && ds.ml.profile;
   const nums = prof ? prof.numeric_columns || [] : [];
   const cats = prof ? prof.categorical_columns || [] : [];
-  let h = `<div class="ml-row"><label>Dataset ${mlDatasetOptions(m.dataset_cell_id)}</label>` +
-    `<button class="cell-btn" onclick="mlSavePreprocessConfig(${cell.id})">Save</button></div>`;
-  if (!prof) return h + `<div class="ml-hint">Choose a loaded Dataset Cell to pick columns.</div>`;
   const colChecks = (cols, field, selected) =>
     cols.length ? cols.map((c) => `<label class="ml-check"><input type="checkbox" data-ml-coll="${field}" value="${mlEsc(c)}"${(!selected.length || selected.includes(c)) ? ' checked' : ''}> ${mlEsc(c)}</label>`).join('')
       : '<em class="ml-hint">none</em>';
-  h += `<div class="ml-sec"><strong>Numeric</strong> ` +
-    `<label>Impute ${mlSelect('num_impute', [['median', 'median'], ['mean', 'mean'], ['most_frequent', 'most frequent'], ['constant', 'constant 0']], m.numeric.impute)}</label> ` +
-    `<label>Scaler ${mlSelect('num_scaler', [['standard', 'StandardScaler'], ['minmax', 'MinMaxScaler'], ['none', 'none']], m.numeric.scaler)}</label>` +
-    `<div class="ml-cols">${colChecks(nums, 'num', m.numeric_columns)}</div>` +
-    `<div class="ml-sub">Log transform: ${nums.length ? nums.map((c) => `<label class="ml-check"><input type="checkbox" data-ml-coll="log" value="${mlEsc(c)}"${(m.numeric.log_columns || []).includes(c) ? ' checked' : ''}> log(${mlEsc(c)})</label>`).join('') : '<em class="ml-hint">none</em>'}</div></div>`;
-  h += `<div class="ml-sec"><strong>Categorical</strong> ` +
-    `<label>Impute ${mlSelect('cat_impute', [['most_frequent', 'most frequent'], ['constant', '"missing"']], m.categorical.impute)}</label> ` +
-    `<label>Encoder ${mlSelect('cat_encoder', [['onehot', 'OneHotEncoder'], ['ordinal', 'OrdinalEncoder']], m.categorical.encoder)}</label>` +
-    `<div class="ml-cols">${colChecks(cats, 'cat', m.categorical_columns)}</div></div>`;
-  h += `<div class="ml-summary">${mlEsc(mlPipelineSummary(cell))}</div>`;
-  h += `<div class="ml-hint">Scalers and encoders fit on training data only — never on the test set.</div>`;
-  return h;
+  let h = `<div class="ml-section">
+    <div class="ml-section-label">Preprocess data<span class="ml-help-tooltip" data-tooltip="Impute missing values, scale numeric columns, encode categorical columns and choose which features to keep. Scalers and encoders are fit on training data only, never the test set.">?</span></div>
+    <div class="ml-row"><label>Dataset ${mlDatasetOptions(m.dataset_cell_id)}</label><button class="cell-btn" onclick="mlSavePreprocessConfig(${cell.id})">Save</button></div>`;
+  if (!prof) {
+    h += `<div class="ml-next"><i data-lucide="brush"></i><div><strong>Choose a loaded Dataset Cell</strong><span>Pick the dataset whose columns you want to impute, scale, encode or select.</span></div></div>`;
+    return h + `</div>`;
+  }
+  h += `<div class="ml-col-groups">
+    <div class="ml-col-group">
+      <div class="ml-col-group-head"><strong>Numeric</strong><span class="ml-hint">${nums.length} columns</span></div>
+      <div class="ml-row">
+        <label>Impute ${mlSelect('num_impute', [['median', 'median'], ['mean', 'mean'], ['most_frequent', 'most frequent'], ['constant', 'constant 0']], m.numeric.impute)}</label>
+        <label>Scaler ${mlSelect('num_scaler', [['standard', 'StandardScaler'], ['minmax', 'MinMaxScaler'], ['none', 'none']], m.numeric.scaler)}</label>
+      </div>
+      <div class="ml-cols">${colChecks(nums, 'num', m.numeric_columns)}</div>
+      <div class="ml-sub">Log transform: ${nums.length ? nums.map((c) => `<label class="ml-check"><input type="checkbox" data-ml-coll="log" value="${mlEsc(c)}"${(m.numeric.log_columns || []).includes(c) ? ' checked' : ''}> log(${mlEsc(c)})</label>`).join('') : '<em class="ml-hint">none</em>'}</div>
+      <div class="ml-field-hint">Impute fills missing values (median/mean/most frequent/constant). Scaler rescales numeric columns; log transform reduces skew for positive values. Feature selection is the checkbox list — uncheck columns to drop them.</div>
+    </div>
+    <div class="ml-col-group">
+      <div class="ml-col-group-head"><strong>Categorical</strong><span class="ml-hint">${cats.length} columns</span></div>
+      <div class="ml-row">
+        <label>Impute ${mlSelect('cat_impute', [['most_frequent', 'most frequent'], ['constant', '"missing"']], m.categorical.impute)}</label>
+        <label>Encoder ${mlSelect('cat_encoder', [['onehot', 'OneHotEncoder'], ['ordinal', 'OrdinalEncoder']], m.categorical.encoder)}</label>
+      </div>
+      <div class="ml-cols">${colChecks(cats, 'cat', m.categorical_columns)}</div>
+      <div class="ml-field-hint">Most frequent fills missing categories; constant uses the literal "missing". OneHot creates a column per category; Ordinal assigns ordered integers. Feature selection is the checkbox list.</div>
+    </div>
+  </div>
+  <div class="ml-summary">${mlEsc(mlPipelineSummary(cell))}</div>
+  <div class="ml-hint">Scalers and encoders fit on training data only — never on the test set.</div>`;
+  return h + `</div>`;
 }
 
 function mlReadColl(cellId, field) {
@@ -1046,38 +1220,86 @@ function mlPredictorBody(cell) {
   if (m.model_family && !fams.includes(m.model_family)) m.model_family = '';
   const family = m.model_family || fams[0];
   const schema = ML_PARAM_SCHEMAS[family] || [];
-  let h = `<div class="ml-row"><label>Dataset ${mlDatasetOptions(m.dataset_cell_id)}</label>` +
-    `<label>Split ${mlSelect('split_cell_id', [['', '(default 70/15/15)']].concat(mlSplitCells()), m.split_cell_id)}</label>` +
-    `<label>Preprocess ${mlSelect('preprocess_cell_id', [['', '(default pipeline)']].concat(mlPreprocessCells()), m.preprocess_cell_id)}</label></div>`;
-  h += `<div class="ml-row"><label>Task ${mlSelect('task', [['auto', `auto (${task})`], ['classification', 'classification'], ['regression', 'regression']], m.task)}</label>` +
-    `<label>Model ${mlSelect('model_family', fams.map((f) => [f, f]), family)}</label>` +
-    `<label>Seed ${mlTextInput('seed', m.seed, '', '90px')}</label>` +
-    `<button class="cell-btn" onclick="mlSavePredictorConfig(${cell.id})">Save</button></div>`;
-  h += `<div class="ml-sec"><strong>Parameters</strong><div class="ml-params">` +
-    (schema.length ? schema.map((p) => {
-      const cur = (m.model_params || {})[p.name] !== undefined ? (m.model_params || {})[p.name] : p.def;
-      if (p.type === 'choice') return `<label>${mlEsc(p.label)} ${mlSelect('param_' + p.name, p.options.map((o) => [o === null ? '' : String(o), o === null ? '(none)' : String(o)]), cur === null ? '' : String(cur))}</label>`;
-      return `<label>${mlEsc(p.label)} ${mlTextInput('param_' + p.name, cur, '', '110px')}</label>`;
-    }).join('') : '<em class="ml-hint">No hyperparameters.</em>') + `</div></div>`;
-  const cv = m.cv || {};
-  h += `<div class="ml-sec"><strong>Cross-validation</strong> ` +
-    `<label>Method ${mlSelect('cv_method', [['auto', 'auto'], ['none', 'off'], ['kfold', 'K-Fold'], ['stratified', 'Stratified K-Fold'], ['group', 'GroupKFold'], ['time', 'TimeSeriesSplit']], cv.method || 'auto')}</label> ` +
-    `<label>Folds ${mlTextInput('cv_folds', cv.folds == null ? 5 : cv.folds, '', '70px')}</label> ` +
-    `<label>Scoring ${mlSelect('cv_scoring', [['', '(default)']].concat((ML_SCORING[task] || []).map((s) => [s, s])), cv.scoring || '')}</label></div>`;
-  const s = m.search || {};
-  h += `<div class="ml-sec"><strong>Hyperparameter search</strong> ` +
-    `<label>Method ${mlSelect('search_method', [['none', 'off'], ['grid', 'Grid Search'], ['random', 'Randomized Search']], s.method || 'none')}</label> ` +
-    `<label>Trials ${mlTextInput('search_trials', s.trials == null ? 10 : s.trials, '', '70px')}</label> ` +
-    `<label>Seed ${mlTextInput('search_seed', s.seed == null ? 42 : s.seed, '', '90px')}</label>` +
-    `<div class="ml-hint">Grids, one per line — <code>name: v1, v2</code> or <code>name: low-high:steps</code> (add <code>:int</code> for integers).</div>` +
-    `<textarea class="ml-textarea" data-ml-field="search_params_text" rows="3" placeholder="n_estimators: 50, 100, 200&#10;max_depth: 3-8:6:int">${mlEsc(s.params_text || '')}</textarea></div>`;
-  if (m.experiment_id) {
-    h += `<div class="ml-summary">Experiment <strong>${mlEsc(m.experiment_id)}</strong> · status <strong>${mlEsc(m.status)}</strong>` +
+  const splitCell = m.split_cell_id ? mlFindCell(m.split_cell_id) : null;
+  const preCell = m.preprocess_cell_id ? mlFindCell(m.preprocess_cell_id) : null;
+  const datasetReady = !!(ds && ds.ml.workspace_id && ds.ml.target_column);
+  const missing = [];
+  if (!ds) missing.push('Select a Dataset Cell.');
+  else if (!ds.ml.workspace_id) missing.push('Load the dataset in the Dataset Cell.');
+  if (ds && ds.ml.workspace_id && !ds.ml.target_column) missing.push('Choose a target column in the Dataset Cell.');
+  const checklist = `<div class="ml-checklist" aria-label="Training readiness">
+    <span class="ml-check-item${datasetReady ? ' is-ready' : ''}"><i data-lucide="database"></i>Dataset${ds ? ` — ${mlEsc(ds.ml.profile ? `${ds.ml.profile.row_count} rows` : 'not loaded')}` : ''}</span>
+    <span class="ml-check-item"><i data-lucide="git-branch"></i>Split — ${mlEsc(splitCell ? splitCell.ml.strategy || 'custom' : 'default 70/15/15')}</span>
+    <span class="ml-check-item"><i data-lucide="brush"></i>Preprocess — ${mlEsc(preCell ? 'custom pipeline' : 'default pipeline')}</span>
+    <span class="ml-check-item is-ready"><i data-lucide="git-fork"></i>Model — ${mlEsc(task)} / ${mlEsc(family)}</span>
+  </div>`;
+  const guidance = missing.length
+    ? `<div class="ml-warn"><i data-lucide="triangle-alert"></i><div><strong>Almost ready</strong><span>${mlEsc(missing.join(' '))} Fix the highlighted dependency, then Save and Train.</span></div></div>`
+    : (m.experiment_id
+      ? `<div class="ml-next"><i data-lucide="check"></i><div><strong>Experiment ready</strong><span>The latest run finished. Use Evaluate to report its metrics, or open it in Experiments.</span></div></div>`
+      : `<div class="ml-next"><i data-lucide="check"></i><div><strong>Ready to train</strong><span>Dataset, split and preprocessing are wired. Save, then Train to fit the model.</span></div></div>`);
+  let h = `<div class="ml-section">
+    <div class="ml-section-label">Model<span class="ml-help-tooltip" data-tooltip="Choose the dataset, split and preprocessing for this model, the task and the algorithm. Advanced sections hold hyperparameters, cross-validation and hyperparameter search. Train fits the model; evaluate measures it on held-out data.">?</span></div>
+    <div class="ml-row">
+      <label>Dataset ${mlDatasetOptions(m.dataset_cell_id)}</label>
+      <label>Split ${mlSelect('split_cell_id', [['', '(default 70/15/15)']].concat(mlSplitCells()), m.split_cell_id)}</label>
+      <label>Preprocess ${mlSelect('preprocess_cell_id', [['', '(default pipeline)']].concat(mlPreprocessCells()), m.preprocess_cell_id)}</label>
+    </div>
+    <div class="ml-row">
+      <label>Task ${mlSelect('task', [['auto', `auto (${task})`], ['classification', 'classification'], ['regression', 'regression']], m.task)}</label>
+      <label>Model ${mlSelect('model_family', fams.map((f) => [f, f]), family)}</label>
+      <label>Seed ${mlTextInput('seed', m.seed, '', '90px')}</label>
+      <button class="cell-btn" onclick="mlSavePredictorConfig(${cell.id})">Save</button>
+    </div>
+    <div class="ml-model-help">${mlEsc(ML_MODEL_HELP[family] || '')} <span class="ml-hint">${mlEsc(task)} task</span></div>
+    <div class="ml-deps"><span>Split: ${mlEsc(splitCell ? splitCell.ml.strategy || 'custom' : 'default 70/15/15')}</span><span>Preprocess: ${mlEsc(preCell ? 'custom pipeline' : 'default pipeline')}</span></div>
+    ${checklist}
+    ${guidance}
+    <div class="ml-mode-legend" aria-label="Training modes">
+      <span><strong>Train</strong> fit once</span>
+      <span><strong>CV</strong> score across folds</span>
+      <span><strong>Search</strong> try combinations</span>
+    </div>
+    <details class="ml-advanced">
+      <summary>Advanced: model parameters</summary>
+      <div class="ml-advanced-panel">
+        <div class="ml-params">${(schema.length ? schema.map((p) => {
+          const cur = (m.model_params || {})[p.name] !== undefined ? (m.model_params || {})[p.name] : p.def;
+          if (p.type === 'choice') return `<label>${mlEsc(p.label)} ${mlSelect('param_' + p.name, p.options.map((o) => [o === null ? '' : String(o), o === null ? '(none)' : String(o)]), cur === null ? '' : String(cur))}</label>`;
+          return `<label>${mlEsc(p.label)} ${mlTextInput('param_' + p.name, cur, '', '110px')}</label>`;
+        }).join('') : '<em class="ml-hint">No hyperparameters.</em>')}</div>
+        <div class="ml-field-hint">These are scikit-learn constructor arguments. Defaults are shown; change only when you have a reason.</div>
+      </div>
+    </details>
+    <details class="ml-advanced">
+      <summary>Advanced: cross-validation</summary>
+      <div class="ml-advanced-panel">
+        <div class="ml-row">
+          <label>Method ${mlSelect('cv_method', [['auto', 'auto'], ['none', 'off'], ['kfold', 'K-Fold'], ['stratified', 'Stratified K-Fold'], ['group', 'GroupKFold'], ['time', 'TimeSeriesSplit']], (m.cv || {}).method || 'auto')}</label>
+          <label>Folds ${mlTextInput('cv_folds', (m.cv || {}).folds == null ? 5 : m.cv.folds, '', '70px')}</label>
+          <label>Scoring ${mlSelect('cv_scoring', [['', '(default)']].concat((ML_SCORING[task] || []).map((s) => [s, s])), (m.cv || {}).scoring || '')}</label>
+        </div>
+        <div class="ml-field-hint">Cross-validation scores the model across folds of the training data to estimate generalization. Off uses a single train/test split. It informs settings; the final test score stays held out.</div>
+      </div>
+    </details>
+    <details class="ml-advanced">
+      <summary>Advanced: hyperparameter search</summary>
+      <div class="ml-advanced-panel">
+        <div class="ml-row">
+          <label>Method ${mlSelect('search_method', [['none', 'off'], ['grid', 'Grid Search'], ['random', 'Randomized Search']], (m.search || {}).method || 'none')}</label>
+          <label>Trials ${mlTextInput('search_trials', (m.search || {}).trials == null ? 10 : m.search.trials, '', '70px')}</label>
+          <label>Seed ${mlTextInput('search_seed', (m.search || {}).seed == null ? 42 : m.search.seed, '', '90px')}</label>
+        </div>
+        <div class="ml-hint">Grids, one per line — <code>name: v1, v2</code> or <code>name: low-high:steps</code> (add <code>:int</code> for integers).</div>
+        <textarea class="ml-textarea" data-ml-field="search_params_text" rows="3" placeholder="n_estimators: 50, 100, 200&#10;max_depth: 3-8:6:int">${mlEsc((m.search || {}).params_text || '')}</textarea>
+        <div class="ml-field-hint">Ordinary training fits once with the parameters above. Cross-validation scores across folds. Search tries many combinations, keeps the best, then refits. Off is ordinary training with the current parameters.</div>
+      </div>
+    </details>
+    ${m.experiment_id ? `<div class="ml-summary">Experiment <strong>${mlEsc(m.experiment_id)}</strong> · status <strong>${mlEsc(m.status)}</strong>` +
       (m.last_metrics ? ` · ${mlEsc(mlMetricLine(task, m.last_metrics))}` : '') +
-      ` <button class="cell-btn" onclick="mlOpenExperiment('${mlEsc(m.experiment_id)}')">Open</button></div>`;
-  } else {
-    h += `<div class="ml-hint">Save, then Train. CPU-only sklearn — no GPU needed.</div>`;
-  }
+      ` <button class="cell-btn" onclick="mlOpenExperiment('${mlEsc(m.experiment_id)}')">Open</button></div>`
+      : `<div class="ml-hint">Save, then Train. CPU-only sklearn — no GPU needed.</div>`}
+  </div>`;
   return h;
 }
 
@@ -1280,15 +1502,23 @@ async function mlPollExperiment(cellId, expId, tries) {
 // ── Evaluate cell ──
 function mlEvaluateBody(cell) {
   const m = cell.ml;
-  let h = `<div class="ml-row"><label>Predictor ${mlSelect('predictor_cell_id',
-    [['', '(choose predictor cell)']].concat(mlPredictorCells(true).map((c) =>
-      [String(c.id), `Cell ${c.id} — ${c.ml.model_family || '?'} (${c.ml.experiment_id || 'no run'})`])),
-    m.predictor_cell_id)}</label>` +
-    `<button class="cell-btn" onclick="mlSaveEvaluateConfig(${cell.id})">Save</button>` +
-    `<button class="cell-btn run" onclick="mlRunEvaluate(${cell.id})">Evaluate</button></div>`;
+  const predictors = mlPredictorCells(true);
+  const pc = m.predictor_cell_id ? mlFindCell(m.predictor_cell_id) : null;
+  const trained = !!(pc && pc.ml.experiment_id);
+  const options = [['', '(choose predictor cell)']].concat(predictors.map((c) =>
+    [String(c.id), `Cell ${c.id} — ${c.ml.model_family || '?'} (${c.ml.experiment_id || 'no run'})`]));
+  let h = `<div class="ml-section">
+    <div class="ml-section-label">Evaluate<span class="ml-help-tooltip" data-tooltip="Reuses a finished Predictor run and reports its train/validation/test metrics. Evaluate does not retrain; test metrics are never used for tuning.">?</span></div>
+    <div class="ml-row"><label>Predictor ${mlSelect('predictor_cell_id', options, m.predictor_cell_id)}</label>
+      <button class="cell-btn" onclick="mlSaveEvaluateConfig(${cell.id})">Save</button>
+      <button class="cell-btn run" onclick="mlRunEvaluate(${cell.id})">Evaluate</button></div>`;
+  if (!trained) {
+    h += `<div class="ml-next"><i data-lucide="bar-chart-3"></i><div><strong>Train a Predictor Cell first</strong><span>Select a predictor with a finished run, then Evaluate. Only predictors with a run are listed.</span></div></div>`;
+  } else {
+    h += `<div class="ml-hint">Using ${mlEsc(pc.ml.model_family || 'model')} · experiment ${mlEsc(pc.ml.experiment_id)}. Test metrics are reported — never used for tuning.</div>`;
+  }
   if (m.result) h += mlMetricsHtml(m.result, cell.id);
-  else h += `<div class="ml-hint">Train a Predictor Cell, then Evaluate here. Test metrics are reported — never used for tuning.</div>`;
-  return h;
+  return h + `</div>`;
 }
 
 function mlSaveEvaluateConfig(cellId) {
@@ -1400,16 +1630,26 @@ function mlRenderEvaluateCharts(cell) {
 // ── Predict cell ──
 function mlPredictBody(cell) {
   const m = cell.ml;
-  let h = `<div class="ml-row"><label>Predictor ${mlSelect('predictor_cell_id',
-    [['', '(choose predictor cell)']].concat(mlPredictorCells(true).map((c) =>
-      [String(c.id), `Cell ${c.id} — ${c.ml.model_family || '?'} (${c.ml.experiment_id || 'no run'})`])),
-    m.predictor_cell_id)}</label>` +
-    `<label>Input ${mlSelect('mode', [['rows', 'dataset rows'], ['csv', 'paste CSV'], ['upload', 'upload CSV']], m.mode)}</label>` +
-    `<button class="cell-btn" onclick="mlSavePredictConfig(${cell.id})">Save</button>` +
-    `<button class="cell-btn run" onclick="mlRunPredict(${cell.id})">Predict</button></div>`;
+  const pc = m.predictor_cell_id ? mlFindCell(m.predictor_cell_id) : null;
+  const trained = !!(pc && pc.ml.experiment_id);
+  const options = [['', '(choose predictor cell)']].concat(mlPredictorCells(true).map((c) =>
+    [String(c.id), `Cell ${c.id} — ${c.ml.model_family || '?'} (${c.ml.experiment_id || 'no run'})`]));
+  let h = `<div class="ml-section">
+    <div class="ml-section-label">Predict<span class="ml-help-tooltip" data-tooltip="Run a fitted predictor on dataset rows, pasted CSV or an uploaded CSV. Predictions use the exact stored pipeline, so no manual preprocessing is needed.">?</span></div>
+    <div class="ml-row"><label>Predictor ${mlSelect('predictor_cell_id', options, m.predictor_cell_id)}</label>
+      <label>Input ${mlSelect('mode', [['rows', 'dataset rows'], ['csv', 'paste CSV'], ['upload', 'upload CSV']], m.mode)}</label>
+      <button class="cell-btn" onclick="mlSavePredictConfig(${cell.id})">Save</button>
+      <button class="cell-btn run" onclick="mlRunPredict(${cell.id})">Predict</button></div>`;
+  if (!trained) {
+    h += `<div class="ml-next"><i data-lucide="scan-search"></i><div><strong>Train a Predictor Cell first</strong><span>Select a predictor with a finished run, then choose an input mode and run predictions.</span></div></div>`;
+  } else {
+    h += `<div class="ml-hint">Using ${mlEsc(pc.ml.model_family || 'model')} · experiment ${mlEsc(pc.ml.experiment_id)}. Predictions use the exact fitted pipeline stored with the model — no manual preprocessing.</div>`;
+  }
   if (m.mode === 'csv') {
+    h += `<div class="ml-field-hint">Paste a CSV with the same feature columns the model expects, including a header row.</div>`;
     h += `<textarea class="ml-textarea" data-ml-field="csv_text" rows="5" placeholder="col_a,col_b&#10;1,2&#10;3,4">${mlEsc(m.csv_text || '')}</textarea>`;
   } else if (m.mode === 'upload') {
+    h += `<div class="ml-field-hint">Upload a CSV with the same feature columns the model expects.</div>`;
     h += `<div class="ml-row"><input type="file" data-ml-file="${cell.id}" accept=".csv"></div>`;
   } else {
     h += `<div class="ml-row"><label>Max rows ${mlTextInput('max_rows', m.max_rows, '', '90px')}</label>` +
@@ -1428,10 +1668,10 @@ function mlPredictBody(cell) {
       }).join('') + `</tr>`).join('') + `</tbody></table></div>` +
       (m.result.count > 50 ? `<div class="ml-hint">Showing first 50 of ${m.result.count}. Export for all.</div>` : '') +
       `<div class="ml-row"><button class="cell-btn" onclick="mlExportPredictions(${cell.id})">Export CSV</button></div>`;
-  } else if (!m.result) {
-    h += `<div class="ml-hint">Predictions use the exact fitted pipeline stored with the model — no manual preprocessing.</div>`;
+  } else if (!m.result && trained) {
+    h += `<div class="ml-hint">Choose an input mode, then Predict. Results include the prediction column(s) and any model metadata.</div>`;
   }
-  return h;
+  return h + `</div>`;
 }
 
 function mlSavePredictConfig(cellId) {
@@ -1517,7 +1757,7 @@ function buildMlCellElement(cell) {
     (cell.ml.kind === 'preprocess' ? '<i data-lucide="play"></i> Apply' : '<i data-lucide="play"></i> Run');
   const header = document.createElement('div');
   header.className = 'cell-header';
-  header.innerHTML = `<span class="cell-type">${label}</span>` +
+  header.innerHTML = `<span class="cell-type">${label}</span>${mlPipelineHtml(cell.ml.kind)}` +
     `<div class="cell-controls">${mlStatusChip(cell)}` +
     `<button class="cell-btn run" onclick="mlRunCell(${cell.id})">${runLabel}</button>` +
     `<button class="cell-btn delete" onclick="deleteCell(${cell.id})">Delete</button></div>`;

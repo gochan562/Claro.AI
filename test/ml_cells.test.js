@@ -201,9 +201,9 @@ async function main() {
                           f1_macro: 0.5, f1_weighted: 0.9 } },
     };
     const html = w.mlMetricsHtml(result, 1);
-    // mlNum: |v| < 1 → toFixed(5)
-    assert(html.includes('F1 (macro)</td><td>0.50000'), `macro f1 row: ${html.slice(0, 400)}`);
-    assert(html.includes('F1 (weighted)</td><td>0.90000'), `weighted f1 row: ${html.slice(0, 400)}`);
+    const split = (html.match(/<table class="ml-table ml-split-table">[\s\S]*?<\/table>/) || [''])[0];
+    assert(split && /F1 \(macro\)[\s\S]{0,300}0\.500/.test(split), `macro f1 value: ${split.slice(0, 500)}`);
+    assert(split && /F1 \(weighted\)[\s\S]{0,300}0\.900/.test(split), `weighted f1 value: ${split.slice(0, 500)}`);
     assert(!html.includes('undefined') && !html.includes('NaN'), 'no undefined/NaN leaks');
     // No renderer may read the legacy nested shapes — the summarized API
     // only has flat f1_macro/f1_weighted (this exact bug class: the compare
@@ -221,9 +221,10 @@ async function main() {
                          f1_macro: null, f1_weighted: undefined } },
     };
     const html = w.mlMetricsHtml(result, 2); // must not throw
-    const rows = html.split('\n').find((l) => l.includes('F1 (macro)'));
-    assert(rows && rows.includes('—'), `dash for null f1_macro: ${rows}`);
-    assert(html.includes('n/a'), 'null probability metrics render n/a as before');
+    const split = (html.match(/<table class="ml-table ml-split-table">[\s\S]*?<\/table>/) || [''])[0];
+    assert(split && /F1 \(macro\)[\s\S]{0,300}n\/a/.test(split), `missing macro F1 should render n/a: ${split.slice(0, 500)}`);
+    assert(html.includes('n/a'), 'missing probability metrics render n/a without throwing');
+    assert(!html.includes('undefined') && !html.includes('NaN'), 'no undefined/NaN leaks');
   });
 
   await test('11. regression metrics rendering unchanged (no F1 rows)', () => {
@@ -233,10 +234,11 @@ async function main() {
       metrics: { train: { mae: 12.5, mse: 300, rmse: 17.3, r2: 0.65 } },
     };
     const html = w.mlMetricsHtml(result, 3);
-    assert(html.includes('MAE</td><td>12.500'), 'MAE row (toFixed(3))');
-    assert(html.includes('MSE</td><td>300.000'), 'MSE row (toFixed(3))');
-    assert(html.includes('RMSE</td><td>17.300'), 'RMSE row (toFixed(3))');
-    assert(html.includes('R²</td><td>0.65000'), 'R² row (toFixed(5))');
+    const split = (html.match(/<table class="ml-table ml-split-table">[\s\S]*?<\/table>/) || [''])[0];
+    assert(split && /MAE[\s\S]{0,300}12\.500/.test(split), 'MAE row');
+    assert(split && /MSE[\s\S]{0,300}300\.000/.test(split), 'MSE row');
+    assert(split && /RMSE[\s\S]{0,300}17\.300/.test(split), 'RMSE row');
+    assert(split && /R²[\s\S]{0,300}0\.650/.test(split), 'R² row');
     assert(!html.includes('F1'), 'no F1 rows for regression');
   });
 

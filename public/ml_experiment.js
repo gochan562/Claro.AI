@@ -1317,13 +1317,17 @@ function mlPreprocessCells() {
 
 function mlMetricLine(task, metrics) {
   if (!metrics) return 'no metrics';
-  for (const part of ['test', 'validation', 'train']) {
-    const m = metrics[part];
-    if (!m) continue;
-    if (task === 'classification') return `${part} acc ${(m.accuracy || 0).toFixed(3)} · f1 ${(m.f1_macro || 0).toFixed(3)}`;
-    return `${part} R² ${(m.r2 == null ? NaN : m.r2).toFixed ? (m.r2 == null ? '—' : m.r2.toFixed(3)) : '—'}`;
+  const part = mlPrimaryPart(metrics);
+  if (!part) return 'no metrics';
+  const m = metrics[part];
+  const suffix = part === 'test' ? '' : ' (test unavailable)';
+  if (task === 'classification') {
+    const acc = m.accuracy != null ? Number(m.accuracy).toFixed(3) : 'n/a';
+    const f1 = m.f1_macro != null ? Number(m.f1_macro).toFixed(3) : 'n/a';
+    return `${mlSplitLabel(part)} acc ${acc} · f1 ${f1}${suffix}`;
   }
-  return 'no metrics';
+  const r2 = m.r2 != null ? Number(m.r2).toFixed(3) : 'n/a';
+  return `${mlSplitLabel(part)} R² ${r2}${suffix}`;
 }
 
 function mlParseSearchText(text) {
@@ -1547,82 +1551,332 @@ async function mlRunEvaluate(cellId) {
   }
 }
 
+function mlCssVar(name, fallback) {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  } catch (_) { return fallback; }
+}
+
+function mlTaskFromMetrics(metrics, part) {
+  if (metrics && metrics.task) return metrics.task;
+  const m = (part && metrics && metrics[part]) || {};
+  if (m.mae !== undefined || m.rmse !== undefined || m.r2 !== undefined) return 'regression';
+  return 'classification';
+}
+
+function mlPrimaryPart(metrics) {
+  if (!metrics) return '';
+  if (metrics.test) return 'test';
+  if (metrics.validation) return 'validation';
+  if (metrics.train) return 'train';
+  return '';
+}
+
+function mlSplitLabel(part) {
+  if (part === 'test') return 'Test';
+  if (part === 'validation') return 'Validation';
+  if (part === 'train') return 'Train';
+  return '';
+}
+
+function mlMetricDefs(task) {
+  if (task === 'classification') {
+    return [
+      { key: 'accuracy', label: 'Accuracy', primary: true, help: 'Share of predictions whose label matches the true label.' },
+      { key: 'balanced_accuracy', label: 'Balanced accuracy', primary: true, help: 'Average recall across classes, weighting each class equally; useful when classes are unbalanced.' },
+      { key: 'f1_macro', label: 'F1 (macro)', primary: true, help: 'Mean of per-class F1 scores, weighting every class equally.' },
+      { key: 'f1_weighted', label: 'F1 (weighted)', primary: false, help: 'Mean of per-class F1 scores weighted by class support; follows the class distribution.' },
+      { key: 'roc_auc', label: 'ROC-AUC', primary: false, help: 'Ranking quality across thresholds. Requires predicted probabilities and at least two classes in the split.' },
+      { key: 'pr_auc', label: 'PR-AUC', primary: false, help: 'Precision-recall summary; useful for imbalanced classification. Requires predicted probabilities.' },
+      { key: 'log_loss', label: 'Log loss', primary: false, help: 'Penalty for confident wrong probabilities; lower is better. Requires predicted probabilities.' },
+    ];
+  }
+  return [
+    { key: 'mae', label: 'MAE', primary: true, help: 'Mean absolute error: average error magnitude in the target unit.' },
+    { key: 'mse', label: 'MSE', primary: false, help: 'Mean squared error, in squared target units; penalizes large errors more than MAE.' },
+    { key: 'rmse', label: 'RMSE', primary: true, help: 'Root mean squared error; penalizes large errors more than MAE.' },
+    { key: 'r2', label: 'R²', primary: true, help: 'Share of target variance explained by the model. 1 is perfect, 0 means no better than the mean, and negative values are possible.' },
+  ];
+}
+
+function mlMetricValue(m, key) {
+  if (!m) return null;
+  const v = m[key];
+  if (v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function mlMetricNum(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  if (n !== 0 && Math.abs(n) < 0.001) return n.toFixed(6);
+  if (Math.abs(n) < 1000) return n.toFixed(3);
+  return n.toFixed(1);
+}
+
+function mlMetricCell(m, key) {
+  const v = mlMetricValue(m, key);
+  return v === null ? 'n/a' : mlMetricNum(v);
+}
+
+function mlPrimarySummary(task, m, label) {
+  const vals = [];
+  if (task === 'classification') {
+    const a = mlMetricValue(m, 'accuracy');
+    const b = mlMetricValue(m, 'balanced_accuracy');
+    const f = mlMetricValue(m, 'f1_macro');
+    if (a !== null) vals.push(`accuracy ${mlMetricNum(a)}`);
+    if (b !== null) vals.push(`balanced accuracy ${mlMetricNum(b)}`);
+    if (f !== null) vals.push(`macro F1 ${mlMetricNum(f)}`);
+  } else {
+    const a = mlMetricValue(m, 'mae');
+    const r = mlMetricValue(m, 'rmse');
+    const r2 = mlMetricValue(m, 'r2');
+    if (a !== null) vals.push(`MAE ${mlMetricNum(a)}`);
+    if (r !== null) vals.push(`RMSE ${mlMetricNum(r)}`);
+    if (r2 !== null) vals.push(`R² ${mlMetricNum(r2)}`);
+  }
+  return vals.length ? `${label} ${vals.join(', ')}.` : `No numeric metrics are available for the ${label.toLowerCase()} split.`;
+}
+
+function mlObservations(task, m, metrics, part) {
+  const out = [];
+  if (task === 'classification') {
+    const acc = mlMetricValue(m, 'accuracy');
+    const bal = mlMetricValue(m, 'balanced_accuracy');
+    if (acc !== null && bal !== null) {
+      const gap = Math.abs(acc - bal);
+      out.push(gap < 0.0005
+        ? `Accuracy and balanced accuracy are both ${mlMetricNum(acc)} in this run.`
+        : `Accuracy ${mlMetricNum(acc)} and balanced accuracy ${mlMetricNum(bal)} differ by ${mlMetricNum(gap)}; balanced accuracy weights each class equally, so this gap reflects uneven per-class performance.`);
+    }
+    const mf = mlMetricValue(m, 'f1_macro');
+    const wf = mlMetricValue(m, 'f1_weighted');
+    if (mf !== null && wf !== null) {
+      const gap = Math.abs(mf - wf);
+      out.push(gap < 0.0005
+        ? `Macro F1 and weighted F1 are both ${mlMetricNum(mf)} in this run.`
+        : `Macro F1 (${mlMetricNum(mf)}) and weighted F1 (${mlMetricNum(wf)}) differ by ${mlMetricNum(gap)}; macro F1 weights classes equally while weighted F1 follows class support.`);
+    }
+    if (Array.isArray(m.per_class) && m.per_class.length) {
+      const lowest = m.per_class.slice().sort((a, b) => (a.recall == null ? 0 : a.recall) - (b.recall == null ? 0 : b.recall))[0];
+      if (lowest) out.push(`Lowest recall is class ${mlEsc(lowest.label)} at ${mlMetricNum(lowest.recall)} with support ${lowest.support}.`);
+      if (Array.isArray(m.labels) && Array.isArray(m.confusion_matrix) && m.confusion_matrix.length === m.labels.length) {
+        let best = null;
+        for (let i = 0; i < m.labels.length; i++) {
+          for (let j = 0; j < m.labels.length; j++) {
+            if (i === j) continue;
+            const v = m.confusion_matrix[i][j] || 0;
+            if (!best || v > best.v) best = { i, j, v };
+          }
+        }
+        if (best && best.v > 0) out.push(`The largest confusion is ${mlEsc(m.labels[best.i])} actual → ${mlEsc(m.labels[best.j])} predicted (${best.v}).`);
+        else out.push('The test confusion matrix has no off-diagonal errors.');
+      }
+    }
+    if (mlMetricValue(m, 'roc_auc') === null || mlMetricValue(m, 'pr_auc') === null || mlMetricValue(m, 'log_loss') === null) {
+      out.push('ROC-AUC, PR-AUC and/or log loss are unavailable because this run did not provide predicted probabilities or the metric could not be computed.');
+    }
+  } else {
+    const mae = mlMetricValue(m, 'mae');
+    const rmse = mlMetricValue(m, 'rmse');
+    const r2 = mlMetricValue(m, 'r2');
+    if (mae !== null && rmse !== null) {
+      out.push(`RMSE (${mlMetricNum(rmse)}) is ${rmse >= mae ? 'higher' : 'lower'} than MAE (${mlMetricNum(mae)}) by ${mlMetricNum(Math.abs(rmse - mae))}; RMSE squares errors before averaging, so large errors carry more weight.`);
+    }
+    if (r2 !== null) {
+      out.push(`R² is ${mlMetricNum(r2)}; it describes the share of target variance explained on this split (1 is perfect, 0 means no better than the mean, and negative values are possible).`);
+    } else {
+      out.push('R² is unavailable because it could not be computed for this split.');
+    }
+  }
+  const cv = metrics && metrics.cv;
+  if (cv && cv.mean !== null && cv.mean !== undefined) {
+    const key = task === 'classification' ? 'accuracy' : 'r2';
+    const keyLabel = task === 'classification' ? 'accuracy' : 'R²';
+    const pv = mlMetricValue(m, key);
+    if (pv !== null) {
+      out.push(`Cross-validation mean ${mlMetricNum(cv.mean)} ± ${mlMetricNum(cv.std)} across ${cv.folds} folds differs from the ${mlSplitLabel(part)} ${keyLabel} by ${mlMetricNum(Math.abs(cv.mean - pv))}.`);
+    } else {
+      out.push(`Cross-validation mean ${mlMetricNum(cv.mean)} ± ${mlMetricNum(cv.std)} across ${cv.folds} folds.`);
+    }
+  }
+  return out;
+}
+
+function mlOverviewHtml(result, part, m) {
+  const task = result.task;
+  const defs = mlMetricDefs(task);
+  const primary = defs.filter((d) => d.primary);
+  const secondary = defs.filter((d) => !d.primary);
+  const kpi = primary.map((d) => `<div class="ml-kpi"><span class="ml-kpi-label">${mlEsc(d.label)}</span><span class="ml-kpi-value">${mlMetricCell(m, d.key)}</span></div>`).join('');
+  const sec = secondary.map((d) => `<span class="ml-sec-metric"><span>${mlEsc(d.label)}</span><strong>${mlMetricCell(m, d.key)}</strong></span>`).join('');
+  const obs = mlObservations(task, m, result.metrics, part);
+  return `<div class="ml-overview">
+    <div class="ml-overview-head"><h5>Overview</h5><span class="ml-hint">Primary metrics · ${mlSplitLabel(part)} split</span></div>
+    <p class="ml-overview-text">${mlPrimarySummary(task, m, mlSplitLabel(part))}</p>
+    <div class="ml-kpi-row">${kpi}</div>
+    ${sec ? `<div class="ml-secondary"><span class="ml-secondary-label">Also reported</span>${sec}</div>` : ''}
+    ${obs.length ? `<ul class="ml-observations">${obs.map((o) => `<li>${o}</li>`).join('')}</ul>` : ''}
+  </div>`;
+}
+
+function mlSplitPerformanceHtml(metrics, primaryPart) {
+  const task = mlTaskFromMetrics(metrics, primaryPart);
+  const defs = mlMetricDefs(task);
+  const parts = ['train', 'validation', 'test'].filter((p) => metrics[p]);
+  if (!parts.length) return '';
+  const head = parts.map((p) => `<th class="${p === primaryPart ? 'is-primary' : ''}">${mlSplitLabel(p)}${p === primaryPart ? ' <em>primary</em>' : ''}</th>`).join('');
+  const body = defs.map((d) => `<tr><th>${mlEsc(d.label)}</th>${parts.map((p) => `<td class="${p === primaryPart ? 'is-primary' : ''}">${mlMetricCell(metrics[p], d.key)}</td>`).join('')}</tr>`).join('');
+  return `<details class="ml-results-sec" open>
+    <summary><span>Split performance</span><span class="ml-results-hint">Train / validation / test</span></summary>
+    <div class="ml-results-body">
+      <div class="ml-table-wrap"><table class="ml-table ml-split-table"><thead><tr><th>Metric</th>${head}</tr></thead><tbody>${body}</tbody></table></div>
+      <div class="ml-hint">Test is preferred for the summary. Training and validation are shown for comparison; <strong>n/a</strong> means the metric was not computed for that split.</div>
+    </div>
+  </details>`;
+}
+
+function mlClassificationDiagnosticsHtml(m, label) {
+  const hasCm = Array.isArray(m.confusion_matrix) && Array.isArray(m.labels) &&
+    m.confusion_matrix.length === m.labels.length && m.labels.length > 0;
+  const hasPc = Array.isArray(m.per_class) && m.per_class.length > 0;
+  let h = `<div class="ml-diag-grid">`;
+  h += `<div class="ml-diag-card"><h5>Confusion matrix <span class="ml-hint">${mlEsc(label)}</span></h5>`;
+  if (hasCm) {
+    h += `<div class="ml-table-wrap"><table class="ml-table ml-cm"><thead><tr><th>Actual / Predicted</th>` +
+      m.labels.map((l) => `<th>${mlEsc(l)}</th>`).join('') + `</tr></thead><tbody>` +
+      m.confusion_matrix.map((row, i) => `<tr><th>${mlEsc(m.labels[i])}</th>` +
+        row.map((v) => `<td>${String(v)}</td>`).join('') + `</tr>`).join('') + `</tbody></table></div>` +
+      `<div class="ml-help-inline">Rows are actual labels and columns are predicted labels; the diagonal is correct.</div>`;
+  } else {
+    h += `<div class="ml-hint">Confusion matrix not available for this run.</div>`;
+  }
+  h += `</div>`;
+  h += `<div class="ml-diag-card"><h5>Per-class metrics <span class="ml-hint">${mlEsc(label)}</span></h5>`;
+  if (hasPc) {
+    h += `<div class="ml-table-wrap"><table class="ml-table"><thead><tr><th>Class</th><th>Precision</th><th>Recall</th><th>F1</th><th>Support</th></tr></thead><tbody>` +
+      m.per_class.map((r) => `<tr><td>${mlEsc(r.label)}</td><td>${mlMetricCell(r, 'precision')}</td><td>${mlMetricCell(r, 'recall')}</td><td>${mlMetricCell(r, 'f1')}</td><td>${String(r.support)}</td></tr>`).join('') +
+      `</tbody></table></div>` +
+      `<div class="ml-help-inline">Precision: of predicted positives, how many are correct. Recall: of actual positives, how many were found. F1 balances the two; support is the actual count.</div>`;
+  } else {
+    h += `<div class="ml-hint">Per-class metrics not available for this run.</div>`;
+  }
+  h += `</div></div>`;
+  return h;
+}
+
+function mlRegressionDiagnosticsHtml(m, label) {
+  const defs = mlMetricDefs('regression');
+  const rows = defs.map((d) => `<tr><th>${mlEsc(d.label)}</th><td>${mlMetricCell(m, d.key)}</td><td>${mlEsc(d.help)}</td></tr>`).join('');
+  const mae = mlMetricValue(m, 'mae');
+  const rmse = mlMetricValue(m, 'rmse');
+  let viz = '';
+  if (mae !== null && rmse !== null) {
+    const max = Math.max(mae, rmse) || 1;
+    const pct = (v) => `${Math.max(0, Math.min(100, (v / max) * 100))}%`;
+    viz = `<div class="ml-regression-visual">
+      <div class="ml-bar-row"><span>MAE</span><span class="ml-bar-track"><span class="ml-bar-fill" style="width:${pct(mae)}"></span></span><strong>${mlMetricNum(mae)}</strong></div>
+      <div class="ml-bar-row"><span>RMSE</span><span class="ml-bar-track"><span class="ml-bar-fill" style="width:${pct(rmse)}"></span></span><strong>${mlMetricNum(rmse)}</strong></div>
+    </div>
+    <div class="ml-hint">MAE and RMSE share the target unit; the bars compare their relative size. RMSE is greater than or equal to MAE when large errors are present.</div>`;
+  }
+  return `<div class="ml-diag-card"><h5>Regression metrics <span class="ml-hint">${mlEsc(label)}</span></h5>` +
+    `<div class="ml-table-wrap"><table class="ml-table"><thead><tr><th>Metric</th><th>Value</th><th>What it means</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+    viz + `</div>`;
+}
+
+function mlCurvesHtml(m, metrics, cid) {
+  const imp = metrics.importance;
+  const hasCurves = !!(m.roc_curve || m.pr_curve);
+  const hasImp = !!(imp && imp.features && imp.features.length);
+  if (!hasCurves && !hasImp) return `<div class="ml-hint">ROC/PR curves and feature importance are not available for this run.</div>`;
+  let h = `<div class="ml-curves-grid">`;
+  if (m.roc_curve) h += `<div class="ml-curve-block"><h5>ROC curve</h5><div class="ml-hint">True positive rate vs false positive rate across thresholds; the diagonal is random guessing.</div><canvas id="ml-roc-${cid}" height="150"></canvas></div>`;
+  if (m.pr_curve) h += `<div class="ml-curve-block"><h5>Precision-recall curve</h5><div class="ml-hint">Precision vs recall across thresholds; useful when classes are imbalanced.</div><canvas id="ml-pr-${cid}" height="150"></canvas></div>`;
+  if (hasImp) h += `<div class="ml-curve-block"><h5>Feature importance <span class="ml-hint">${mlEsc(imp.method || '')}</span></h5><div class="ml-hint">Relative contribution of each feature to the model. Only the top features are shown.</div><canvas id="ml-imp-${cid}" height="160"></canvas></div>`;
+  h += `</div>`;
+  return h;
+}
+
+function mlCvHtml(cv) {
+  if (!cv) return `<div class="ml-hint">This run did not use cross-validation.</div>`;
+  const scores = Array.isArray(cv.scores) ? cv.scores : [];
+  return `<div class="ml-cv-box">
+      <div><strong>${mlEsc(cv.method || 'auto')}</strong> · ${cv.folds != null ? `${cv.folds}-fold` : 'fold'} · ${mlEsc(cv.scoring || 'default scoring')}</div>
+      <div>Mean <strong>${mlMetricNum(cv.mean)}</strong> ± ${mlMetricNum(cv.std)}</div>
+    </div>
+    ${scores.length ? `<div class="ml-table-wrap"><table class="ml-table"><thead><tr><th>Fold</th><th>Score</th></tr></thead><tbody>${scores.map((s, i) => `<tr><td>${i + 1}</td><td>${mlMetricNum(s)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="ml-hint">Individual fold scores are not available in this summary. Mean and standard deviation are shown above.</div>`}
+  `;
+}
+
 function mlMetricsHtml(result, cellId) {
   const task = result.task;
   const metrics = result.metrics || {};
+  const part = mlPrimaryPart(metrics);
+  const m = part ? metrics[part] : null;
+  const taskName = mlTaskFromMetrics(metrics, part);
+  const label = mlSplitLabel(part);
   const cid = cellId == null ? 'SEL' : cellId;
-  let h = `<div class="ml-metrics"><h4>Metrics <em>(${(result.model_family || '')} · ${mlEsc(result.experiment_id || '')})</em></h4>`;
-  ['train', 'validation', 'test'].forEach((part) => {
-    const m = metrics[part];
-    if (!m) return;
-    h += `<div class="ml-sec"><strong>${part.toUpperCase()}</strong><div class="ml-table-wrap"><table class="ml-table"><tbody>`;
-    if (task === 'classification') {
-      h += `<tr><td>Accuracy</td><td>${mlNum(m.accuracy)}</td></tr>` +
-        `<tr><td>Balanced accuracy</td><td>${mlNum(m.balanced_accuracy)}</td></tr>` +
-        `<tr><td>F1 (macro)</td><td>${mlNum(m.f1_macro)}</td></tr>` +
-        `<tr><td>F1 (weighted)</td><td>${mlNum(m.f1_weighted)}</td></tr>` +
-        `<tr><td>ROC-AUC</td><td>${m.roc_auc == null ? 'n/a' : mlNum(m.roc_auc)}</td></tr>` +
-        `<tr><td>PR-AUC</td><td>${m.pr_auc == null ? 'n/a' : mlNum(m.pr_auc)}</td></tr>` +
-        `<tr><td>Log loss</td><td>${m.log_loss == null ? 'n/a' : mlNum(m.log_loss)}</td></tr>`;
-    } else {
-      h += `<tr><td>MAE</td><td>${mlNum(m.mae)}</td></tr><tr><td>MSE</td><td>${mlNum(m.mse)}</td></tr>` +
-        `<tr><td>RMSE</td><td>${mlNum(m.rmse)}</td></tr><tr><td>R²</td><td>${m.r2 == null ? 'n/a' : mlNum(m.r2)}</td></tr>`;
-    }
-    h += `</tbody></table></div></div>`;
-  });
-  if (metrics.cv) {
-    h += `<div class="ml-sec"><strong>CROSS-VALIDATION</strong> (${mlEsc(metrics.cv.method)}, ${metrics.cv.folds}-fold, ${mlEsc(metrics.cv.scoring)}) — ` +
-      `mean <strong>${mlNum(metrics.cv.mean)}</strong> ± ${mlNum(metrics.cv.std)}` +
-      `<div class="ml-table-wrap"><table class="ml-table"><thead><tr><th>fold</th><th>score</th></tr></thead><tbody>` +
-      (metrics.cv.scores || []).map((s, i) => `<tr><td>${i + 1}</td><td>${mlNum(s)}</td></tr>`).join('') +
-      `</tbody></table></div></div>`;
-  }
-  const testM = metrics.test;
-  if (task === 'classification' && testM) {
-    if (testM.confusion_matrix && testM.labels) {
-      h += `<div class="ml-sec"><strong>Confusion matrix (test)</strong><div class="ml-table-wrap"><table class="ml-table"><thead><tr><th></th>` +
-        testM.labels.map((l) => `<th>${mlEsc(l)}</th>`).join('') + `</tr></thead><tbody>` +
-        testM.confusion_matrix.map((row, i) => `<tr><th>${mlEsc(testM.labels[i])}</th>` +
-          row.map((v) => `<td>${v}</td>`).join('') + `</tr>`).join('') + `</tbody></table></div></div>`;
-    }
-    if (testM.per_class) {
-      h += `<div class="ml-sec"><strong>Per-class (test)</strong><div class="ml-table-wrap"><table class="ml-table">` +
-        `<thead><tr><th>class</th><th>precision</th><th>recall</th><th>f1</th><th>support</th></tr></thead><tbody>` +
-        testM.per_class.map((r) => `<tr><td>${mlEsc(r.label)}</td><td>${mlNum(r.precision)}</td><td>${mlNum(r.recall)}</td><td>${mlNum(r.f1)}</td><td>${r.support}</td></tr>`).join('') +
-        `</tbody></table></div></div>`;
-    }
-    h += `<div class="ml-sec"><strong>Curves (test)</strong>` +
-      `<canvas id="ml-roc-${cid}" height="130"></canvas><canvas id="ml-pr-${cid}" height="130"></canvas></div>`;
-  }
-  if (metrics.importance && metrics.importance.features) {
-    h += `<div class="ml-sec"><strong>Feature importance (${mlEsc(metrics.importance.method || '')})</strong>` +
-      `<canvas id="ml-imp-${cid}" height="140"></canvas></div>`;
-  }
-  h += `</div>`;
+  let h = `<div class="ml-results">
+    <div class="ml-results-head">
+      <div class="ml-results-title"><h4>Evaluation results</h4><em>${mlEsc(result.model_family || 'Model')}${taskName ? ' · ' + mlEsc(taskName) : ''}${result.experiment_id ? ' · ' + mlEsc(result.experiment_id) : ''}</em></div>
+      <div class="ml-results-split"><span class="ml-badge${part === 'test' ? ' is-test' : ''}">${label || 'No metrics'}</span>${part === 'test' ? '<span class="ml-hint">Primary summary</span>' : '<span class="ml-hint">Test metrics unavailable</span>'}</div>
+    </div>
+    ${!part ? `<div class="ml-warn"><i data-lucide="circle-alert"></i><div><strong>No metrics available</strong><span>This experiment has no metric results to report.</span></div></div>` : ''}
+    ${part && part !== 'test' ? `<div class="ml-notice">Test metrics are not available for this run. This summary uses ${label} metrics; other splits are not substituted silently.</div>` : ''}
+    ${mlOverviewHtml(result, part, m)}
+    ${mlSplitPerformanceHtml(metrics, part)}
+    <details class="ml-results-sec">
+      <summary><span>${taskName === 'classification' ? 'Classification diagnostics' : 'Regression diagnostics'}</span><span class="ml-results-hint">${label} split</span></summary>
+      <div class="ml-results-body">${taskName === 'classification' ? mlClassificationDiagnosticsHtml(m, label) : mlRegressionDiagnosticsHtml(m, label)}</div>
+    </details>
+    <details class="ml-results-sec">
+      <summary><span>Curves and visualizations</span><span class="ml-results-hint">ROC / PR / importance</span></summary>
+      <div class="ml-results-body">${mlCurvesHtml(m, metrics, cid)}</div>
+    </details>
+    <details class="ml-results-sec">
+      <summary><span>Cross-validation</span><span class="ml-results-hint">${metrics.cv ? `${metrics.cv.folds != null ? metrics.cv.folds : '?'}-fold` : 'not run'}</span></summary>
+      <div class="ml-results-body">${mlCvHtml(metrics.cv)}</div>
+    </details>
+  </div>`;
   return h;
 }
 
 function mlRenderEvaluateCharts(cell) {
   try {
-    const m = (cell.ml.result && cell.ml.result.metrics && cell.ml.result.metrics.test) || null;
-    const id = cell.id;
+    const result = cell.ml.result;
+    const metrics = result && result.metrics;
+    const part = mlPrimaryPart(metrics);
+    const m = part ? metrics[part] : null;
     if (!m) return;
+    const id = cell.id;
+    const blue = mlCssVar('--signal', '#005FB8');
+    const green = mlCssVar('--teal', '#2E7D32');
+    const muted = mlCssVar('--text-muted', '#6B7280');
+    const grid = mlCssVar('--rule', '#E5E7EB');
+    const tick = mlCssVar('--text-muted', '#6B7280');
     if (m.roc_curve) {
       mlChart(`ml-roc-${id}`, { type: 'line',
-        data: { labels: m.roc_curve.fpr, datasets: [{ label: 'ROC', data: m.roc_curve.fpr.map((x, i) => ({ x, y: m.roc_curve.tpr[i] })), borderColor: '#005FB8', pointRadius: 0 }, { label: 'chance', data: [{ x: 0, y: 0 }, { x: 1, y: 1 }], borderColor: '#8A8A8A', borderDash: [4, 4], pointRadius: 0 }] },
-        options: { plugins: { legend: { display: true } }, scales: { x: { min: 0, max: 1 }, y: { min: 0, max: 1 } } } });
+        data: { labels: m.roc_curve.fpr, datasets: [
+          { label: 'ROC', data: m.roc_curve.fpr.map((x, i) => ({ x, y: m.roc_curve.tpr[i] })), borderColor: blue, pointRadius: 0, borderWidth: 2 },
+          { label: 'chance', data: [{ x: 0, y: 0 }, { x: 1, y: 1 }], borderColor: muted, borderDash: [4, 4], pointRadius: 0, borderWidth: 1 },
+        ] },
+        options: { plugins: { legend: { labels: { color: tick } } }, scales: { x: { min: 0, max: 1, grid: { color: grid }, ticks: { color: tick } }, y: { min: 0, max: 1, grid: { color: grid }, ticks: { color: tick } } } } });
     }
     if (m.pr_curve) {
       mlChart(`ml-pr-${id}`, { type: 'line',
-        data: { labels: m.pr_curve.recall, datasets: [{ label: 'PR', data: m.pr_curve.recall.map((x, i) => ({ x, y: m.pr_curve.precision[i] })), borderColor: '#2E7D32', pointRadius: 0 }] },
-        options: { plugins: { legend: { display: true } }, scales: { x: { min: 0, max: 1 }, y: { min: 0, max: 1 } } } });
+        data: { labels: m.pr_curve.recall, datasets: [{ label: 'PR', data: m.pr_curve.recall.map((x, i) => ({ x, y: m.pr_curve.precision[i] })), borderColor: green, pointRadius: 0, borderWidth: 2 }] },
+        options: { plugins: { legend: { labels: { color: tick } } }, scales: { x: { min: 0, max: 1, grid: { color: grid }, ticks: { color: tick } }, y: { min: 0, max: 1, grid: { color: grid }, ticks: { color: tick } } } } });
     }
-    const imp = cell.ml.result.metrics.importance;
+    const imp = metrics.importance;
     if (imp && imp.features) {
       const top = imp.features.slice(0, 12);
       mlChart(`ml-imp-${id}`, { type: 'bar',
-        data: { labels: top.map((r) => r.feature), datasets: [{ data: top.map((r) => r.value), backgroundColor: '#005FB8' }] },
-        options: { indexAxis: 'y', plugins: { legend: { display: false } } } });
+        data: { labels: top.map((r) => r.feature), datasets: [{ data: top.map((r) => r.value), backgroundColor: blue, borderRadius: 2 }] },
+        options: { indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { grid: { color: grid }, ticks: { color: tick } }, y: { grid: { display: false }, ticks: { color: tick } } } } });
     }
   } catch (_) {}
 }
@@ -1872,11 +2126,43 @@ async function mlRefreshExperiments() {
   }
 }
 
+const mlExpDetailCache = Object.create(null);
+
+function mlExpStatusText(status) {
+  const s = String(status || '');
+  return ({ queued: 'Queued', running: 'Running', finished: 'Finished', failed: 'Failed' }[s] || s || 'Unknown');
+}
+
+async function mlEnrichExperimentRows(exps) {
+  const list = document.getElementById('ml-exp-list');
+  if (!list) return;
+  const pending = (exps || []).slice(0, 24);
+  await Promise.all(pending.map(async (e) => {
+    try {
+      let rec = mlExpDetailCache[e.experiment_id];
+      if (!rec) {
+        rec = await mlApi(`/api/ml/experiments/${e.experiment_id}`);
+        mlExpDetailCache[e.experiment_id] = rec;
+      }
+      const row = list.querySelector(`[data-exp-id="${e.experiment_id}"]`);
+      if (!row) return;
+      const el = row.querySelector('[data-ml-dataset]');
+      if (!el) return;
+      const dsId = rec.config && rec.config.workspace_id;
+      const target = rec.target_column || e.target_column || '—';
+      const feats = Array.isArray(rec.feature_columns) ? rec.feature_columns : (e.feature_columns || []);
+      el.textContent = dsId
+        ? `Dataset ${dsId} · Target ${target} · ${feats.length} feature${feats.length === 1 ? '' : 's'}`
+        : `Target ${target} · ${feats.length} features`;
+    } catch (_) {}
+  }));
+}
+
 function mlRenderExperimentList(exps) {
   const list = document.getElementById('ml-exp-list');
   if (!list) return;
   if (!exps.length) {
-    list.innerHTML = `<div class="ml-hint">No experiments yet — train a Predictor Cell.</div>`;
+    list.innerHTML = `<div class="ml-hint">No experiments yet — train a Predictor Cell, then review runs here.</div>`;
     return;
   }
   list.innerHTML = `<div class="ml-exp-list">` +
@@ -1889,17 +2175,20 @@ function mlRenderExperimentList(exps) {
       const model = mlEsc(e.model_family || '—');
       const task = mlEsc(e.task || '—');
       const runtime = e.runtime_sec == null ? '—' : `${e.runtime_sec}s`;
-      return `<div class="ml-exp-row">
+      const target = e.target_column || '—';
+      const feats = Array.isArray(e.feature_columns) ? e.feature_columns.length : 0;
+      const dataset = `Target ${target} · ${feats} feature${feats === 1 ? '' : 's'}`;
+      return `<div class="ml-exp-row" data-status="${status}" data-exp-id="${id}">
         <input class="ml-exp-check" type="checkbox" data-ml-compare="${id}" aria-label="Compare ${name}"${checked}>
         <div class="ml-exp-main">
-          <strong>${name}</strong>
-          <small>${id}</small>
-          <span>${model} · ${task}</span>
+          <div class="ml-exp-title"><strong>${name}</strong><span class="ml-exp-id">${id}</span></div>
+          <div class="ml-exp-sub">${model} · ${task}</div>
+          <div class="ml-exp-dataset" data-ml-dataset>${dataset}</div>
+          <div class="ml-exp-metrics">${metric}</div>
         </div>
-        <button class="cell-btn" onclick="mlOpenExperiment('${id}')">Open</button>
-        <div class="ml-exp-meta">
-          <span class="ml-exp-status" data-status="${status}">${status}</span>
-          <span class="ml-exp-metric">${mlEsc(metric)}</span>
+        <div class="ml-exp-side">
+          <span class="ml-exp-status" data-status="${status}">${mlExpStatusText(e.status)}</span>
+          <button class="cell-btn" onclick="mlOpenExperiment('${id}')">Open</button>
           <span class="ml-exp-runtime">${runtime}</span>
         </div>
       </div>`;
@@ -1913,7 +2202,10 @@ function mlRenderExperimentList(exps) {
       if (!box.checked) mlPanelSelected = mlPanelSelected.filter((x) => x !== id);
     });
   });
+  mlEnrichExperimentRows(exps);
 }
+
+let mlPanelRecord = null;
 
 async function mlOpenExperiment(expId, keep) {
   mlPanelDetail = expId;
@@ -1922,34 +2214,8 @@ async function mlOpenExperiment(expId, keep) {
   detail.innerHTML = `<em>Loading…</em>`;
   try {
     const rec = await mlApi(`/api/ml/experiments/${expId}`);
-    const cfg = rec.config || {};
-    const name = mlEsc(rec.name || expId);
-    const status = mlEsc(rec.status || '');
-    const task = mlEsc(rec.task || '');
-    const runtime = rec.runtime_sec == null ? '—' : `${rec.runtime_sec}s`;
-    detail.innerHTML = `<div class="ml-exp-detail-head">
-        <div class="ml-exp-title">
-          <strong>${name}</strong>
-          <small>${mlEsc(expId)} · ${status} · ${task} · ${runtime}</small>
-        </div>
-        <div class="ml-exp-actions">
-          <button class="cell-btn" onclick="mlRerunExperiment('${mlEsc(expId)}')">Rerun</button>
-          <button class="cell-btn" onclick="mlCloneExperiment('${mlEsc(expId)}')">Clone</button>
-          <button class="cell-btn" onclick="mlRenameExperiment('${mlEsc(expId)}')">Rename</button>
-          <button class="cell-btn delete" onclick="mlDeleteExperiment('${mlEsc(expId)}')">Delete</button>
-        </div>
-      </div>` +
-      (rec.error ? `<div class="ml-error">${mlEsc(rec.error)}</div>` : '') +
-      `<div class="ml-sec"><strong>Configuration</strong><div class="ml-table-wrap"><table class="ml-table"><tbody>` +
-      `<tr><td>dataset</td><td>${mlEsc(cfg.workspace_id || '')}</td></tr>` +
-      `<tr><td>target</td><td>${mlEsc(cfg.target_column || '')}</td></tr>` +
-      `<tr><td>features</td><td>${mlEsc((cfg.feature_columns || ['(all non-target)']).join(', '))}</td></tr>` +
-      `<tr><td>split</td><td>${mlEsc(JSON.stringify(cfg.split || {}))}</td></tr>` +
-      `<tr><td>model</td><td>${mlEsc((cfg.model || {}).family || '')} ${mlEsc(JSON.stringify((cfg.model || {}).params || {}))}</td></tr>` +
-      `<tr><td>seed</td><td>${mlEsc(cfg.seed)}</td></tr>` +
-      `</tbody></table></div>` +
-      (rec.metrics ? mlMetricsHtml({ task: rec.task, metrics: rec.metrics, experiment_id: expId, model_family: rec.model_family }, 'panel') : '') +
-      `</div>`;
+    mlPanelRecord = rec;
+    detail.innerHTML = mlExperimentReportHtml(rec);
     if (rec.metrics) mlRenderPanelCharts(rec);
   } catch (e) {
     detail.innerHTML = `<div class="ml-error">${mlEsc(e.message)}</div>`;
@@ -1957,22 +2223,152 @@ async function mlOpenExperiment(expId, keep) {
   void keep;
 }
 
+function mlExperimentReportHtml(rec) {
+  const cfg = rec.config || {};
+  const metrics = rec.metrics || {};
+  const task = rec.task || cfg.task || '';
+  const model = (cfg.model && cfg.model.family) || rec.model_family || '—';
+  const dsId = cfg.workspace_id || '';
+  const target = cfg.target_column || rec.target_column || '—';
+  const feats = Array.isArray(cfg.feature_columns) ? cfg.feature_columns : (rec.feature_columns || []);
+  const runtime = rec.runtime_sec == null ? '—' : `${rec.runtime_sec}s`;
+  const status = mlEsc(rec.status || '');
+  const name = mlEsc(rec.name || rec.experiment_id);
+  const parent = rec.parent_id || rec.rerun_of || '';
+  return `<div class="ml-exp-report">
+    <div class="ml-exp-report-head">
+      <div class="ml-exp-report-title">
+        <strong>${name}</strong>
+        <span class="ml-exp-id">${mlEsc(rec.experiment_id)}</span>
+        <span class="ml-exp-status" data-status="${status}">${mlExpStatusText(rec.status)}</span>
+      </div>
+      <div class="ml-exp-facts">
+        <span><span>Model</span>${mlEsc(model)}</span>
+        <span><span>Task</span>${mlEsc(task || '—')}</span>
+        <span><span>Dataset</span>${mlEsc(dsId || '—')}</span>
+        <span><span>Target</span>${mlEsc(target)}</span>
+        <span><span>Features</span>${feats.length ? String(feats.length) : '—'}</span>
+        <span><span>Runtime</span>${mlEsc(runtime)}</span>
+        ${parent ? `<span><span>Rerun of</span>${mlEsc(parent)}</span>` : ''}
+      </div>
+      <div class="ml-exp-actions">
+        <button class="cell-btn" onclick="mlRerunExperiment('${mlEsc(rec.experiment_id)}')">Rerun</button>
+        <button class="cell-btn" onclick="mlCloneExperiment('${mlEsc(rec.experiment_id)}')">Clone</button>
+        <button class="cell-btn" onclick="mlRenameExperiment('${mlEsc(rec.experiment_id)}')">Rename</button>
+        <button class="cell-btn delete" onclick="mlDeleteExperiment('${mlEsc(rec.experiment_id)}')">Delete</button>
+      </div>
+    </div>
+    ${rec.error ? `<div class="ml-error"><i data-lucide="triangle-alert"></i> ${mlEsc(rec.error)}</div>` : ''}
+    ${metrics && Object.keys(metrics).length ? mlMetricsHtml({ task, metrics, experiment_id: rec.experiment_id, model_family: model }, 'panel') : `<div class="ml-warn"><i data-lucide="circle-alert"></i><div><strong>No metrics available</strong><span>This experiment has no metric results to report.</span></div></div>`}
+    <details class="ml-exp-config">
+      <summary><span>Configuration &amp; technical details</span><span class="ml-results-hint">Secondary to results</span></summary>
+      <div class="ml-exp-config-body">${mlRenderConfigReport(cfg, rec)}</div>
+    </details>
+  </div>`;
+}
+
+function mlRenderConfigReport(cfg, rec) {
+  const model = cfg.model || {};
+  const feats = Array.isArray(cfg.feature_columns) ? cfg.feature_columns : (rec.feature_columns || []);
+  const split = cfg.split || {};
+  const pre = cfg.preprocessing || {};
+  const cv = cfg.cv || null;
+  const search = cfg.search || null;
+  const featText = feats.length
+    ? `${feats.length} feature${feats.length === 1 ? '' : 's'}${feats.length > 8 ? ` (e.g. ${feats.slice(0, 8).join(', ')}…)` : ` (${feats.join(', ')})`}`
+    : 'All non-target columns';
+  return `<div class="ml-config-grid">
+    <div class="ml-config-block"><h5>Dataset &amp; target</h5>
+      <div class="ml-config-row"><span>Dataset workspace</span><code>${mlEsc(cfg.workspace_id || '—')}</code></div>
+      <div class="ml-config-row"><span>Target</span><code>${mlEsc(cfg.target_column || rec.target_column || '—')}</code></div>
+      <div class="ml-config-row"><span>Features</span><code>${mlEsc(featText)}</code></div>
+      ${feats.length > 8 ? `<details class="ml-config-sub"><summary>All ${feats.length} features</summary><div class="ml-config-value">${feats.map((f) => `<span>${mlEsc(f)}</span>`).join('')}</div></details>` : ''}
+      ${cfg.dataset_view && Object.keys(cfg.dataset_view).length ? `<div class="ml-config-row"><span>Dataset view</span><div class="ml-config-value">${mlConfigValue(cfg.dataset_view)}</div></div>` : ''}
+    </div>
+    <div class="ml-config-block"><h5>Split</h5><div class="ml-config-value">${mlConfigValue(split)}</div></div>
+    <div class="ml-config-block"><h5>Preprocessing</h5><div class="ml-config-value">${mlConfigValue(pre)}</div></div>
+    <div class="ml-config-block"><h5>Model</h5>
+      <div class="ml-config-row"><span>Family</span><code>${mlEsc(model.family || '—')}</code></div>
+      ${model.params && Object.keys(model.params).length
+        ? `<div class="ml-config-row"><span>Hyperparameters</span><div class="ml-config-value">${mlConfigValue(model.params)}</div></div>`
+        : `<div class="ml-hint">No hyperparameters overridden.</div>`}
+    </div>
+    <div class="ml-config-block"><h5>Run</h5>
+      <div class="ml-config-row"><span>Seed</span><code>${mlEsc(cfg.seed == null ? '—' : cfg.seed)}</code></div>
+      ${cv ? `<div class="ml-config-row"><span>Cross-validation</span><div class="ml-config-value">${mlConfigValue(cv)}</div></div>` : ''}
+      ${search ? `<div class="ml-config-row"><span>Hyperparameter search</span><div class="ml-config-value">${mlConfigValue(search)}</div></div>` : ''}
+      ${(rec.parent_id || rec.rerun_of) ? `<div class="ml-config-row"><span>Rerun of</span><code>${mlEsc(rec.parent_id || rec.rerun_of)}</code></div>` : ''}
+    </div>
+    <details class="ml-raw-json"><summary>Raw configuration JSON</summary><pre>${mlEsc(JSON.stringify(cfg, null, 2))}</pre></details>
+  </div>`;
+}
+
+function mlConfigValue(v) {
+  if (v === null || v === undefined) return '<span class="ml-config-nil">—</span>';
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+    return `<code class="ml-config-scalar">${mlEsc(String(v))}</code>`;
+  }
+  if (Array.isArray(v)) {
+    if (!v.length) return '<span class="ml-config-nil">empty</span>';
+    return `<div class="ml-config-array">${v.map((item, i) =>
+      `<div class="ml-config-row"><span>[${i}]</span><div class="ml-config-value">${mlConfigValue(item)}</div></div>`).join('')}</div>`;
+  }
+  if (typeof v === 'object') {
+    const entries = Object.entries(v);
+    if (!entries.length) return '<span class="ml-config-nil">empty</span>';
+    return `<div class="ml-config-object">${entries.map(([k, val]) =>
+      `<div class="ml-config-row"><span>${mlEsc(k)}</span><div class="ml-config-value">${mlConfigValue(val)}</div></div>`).join('')}</div>`;
+  }
+  return `<code>${mlEsc(String(v))}</code>`;
+}
+
 function mlRenderPanelCharts(rec) {
   try {
-    const m = (rec.metrics && rec.metrics.test) || null;
+    const metrics = rec.metrics || {};
+    const part = mlPrimaryPart(metrics);
+    const m = part ? metrics[part] : null;
     if (!m) return;
+    const blue = mlCssVar('--signal', '#005FB8');
+    const green = mlCssVar('--teal', '#2E7D32');
+    const muted = mlCssVar('--text-muted', '#6B7280');
+    const grid = mlCssVar('--rule', '#E5E7EB');
+    const tick = mlCssVar('--text-muted', '#6B7280');
     if (m.roc_curve) {
       mlChart('ml-roc-panel', { type: 'line',
-        data: { labels: m.roc_curve.fpr, datasets: [{ label: 'ROC', data: m.roc_curve.fpr.map((x, i) => ({ x, y: m.roc_curve.tpr[i] })), borderColor: '#005FB8', pointRadius: 0 }] },
-        options: { plugins: { legend: { display: true } } } });
+        data: { labels: m.roc_curve.fpr, datasets: [
+          { label: 'ROC', data: m.roc_curve.fpr.map((x, i) => ({ x, y: m.roc_curve.tpr[i] })), borderColor: blue, pointRadius: 0, borderWidth: 2 },
+          { label: 'chance', data: [{ x: 0, y: 0 }, { x: 1, y: 1 }], borderColor: muted, borderDash: [4, 4], pointRadius: 0, borderWidth: 1 },
+        ] },
+        options: { plugins: { legend: { labels: { color: tick } } }, scales: { x: { min: 0, max: 1, grid: { color: grid }, ticks: { color: tick } }, y: { min: 0, max: 1, grid: { color: grid }, ticks: { color: tick } } } } });
     }
     if (m.pr_curve) {
       mlChart('ml-pr-panel', { type: 'line',
-        data: { labels: m.pr_curve.recall, datasets: [{ label: 'PR', data: m.pr_curve.recall.map((x, i) => ({ x, y: m.pr_curve.precision[i] })), borderColor: '#2E7D32', pointRadius: 0 }] },
-        options: { plugins: { legend: { display: true } } } });
+        data: { labels: m.pr_curve.recall, datasets: [{ label: 'PR', data: m.pr_curve.recall.map((x, i) => ({ x, y: m.pr_curve.precision[i] })), borderColor: green, pointRadius: 0, borderWidth: 2 }] },
+        options: { plugins: { legend: { labels: { color: tick } } }, scales: { x: { min: 0, max: 1, grid: { color: grid }, ticks: { color: tick } }, y: { min: 0, max: 1, grid: { color: grid }, ticks: { color: tick } } } } });
+    }
+    const imp = metrics.importance;
+    if (imp && imp.features) {
+      const top = imp.features.slice(0, 12);
+      mlChart('ml-imp-panel', { type: 'bar',
+        data: { labels: top.map((r) => r.feature), datasets: [{ data: top.map((r) => r.value), backgroundColor: blue, borderRadius: 2 }] },
+        options: { indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { grid: { color: grid }, ticks: { color: tick } }, y: { grid: { display: false }, ticks: { color: tick } } } } });
     }
   } catch (_) {}
 }
+
+document.addEventListener('toggle', (e) => {
+  const el = e.target;
+  if (!el || !el.matches || !el.matches('details.ml-results-sec')) return;
+  if (!el.open) return;
+  setTimeout(() => {
+    if (el.closest('#ml-exp-detail') && mlPanelRecord) { mlRenderPanelCharts(mlPanelRecord); return; }
+    const cellEl = el.closest('.ml-cell');
+    if (!cellEl) return;
+    const id = cellEl.id && cellEl.id.startsWith('cell-') ? cellEl.id.slice(5) : null;
+    const cell = id ? mlFindCell(id) : null;
+    if (cell) mlRenderEvaluateCharts(cell);
+  }, 0);
+}, true);
 
 async function mlRerunExperiment(expId) {
   try {
@@ -2028,6 +2424,234 @@ async function mlDeleteExperiment(expId) {
   }
 }
 
+function mlStableString(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return '[' + v.map(mlStableString).join(',') + ']';
+  return '{' + Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${mlStableString(v[k])}`).join(',') + '}';
+}
+
+function mlSplitSignature(split) {
+  const s = split || {};
+  return [s.strategy, s.train_frac, s.val_frac, s.test_frac, s.shuffle, s.stratify,
+    s.group_column || '', s.time_column || '', s.split_column || '']
+    .map((v) => mlStableString(v)).join('|');
+}
+
+function mlCompareAnalysis(rows) {
+  const reasons = [];
+  if (new Set(rows.map((r) => r.task || '')).size > 1) reasons.push('different tasks');
+  if (new Set(rows.map((r) => r.dataset || '')).size > 1) reasons.push('different datasets');
+  if (new Set(rows.map((r) => r.target_column || '')).size > 1) reasons.push('different targets');
+  if (new Set(rows.map((r) => mlStableString((r.feature_columns || []).slice().sort()))).size > 1) reasons.push('different feature sets');
+  if (new Set(rows.map((r) => mlSplitSignature(r.split))).size > 1) reasons.push('different split configurations');
+  if (new Set(rows.map((r) => mlStableString(r.preprocessing))).size > 1) reasons.push('different preprocessing');
+  return { comparable: reasons.length === 0, reasons };
+}
+
+function mlSplitSummary(split) {
+  const s = split || {};
+  const parts = [s.train_frac, s.val_frac, s.test_frac].map((v) => v == null ? '—' : `${Math.round(Number(v) * 100)}%`);
+  const bits = [`${s.strategy || '—'}`, parts.join('/')];
+  if (s.group_column) bits.push(`group ${s.group_column}`);
+  if (s.time_column) bits.push(`time ${s.time_column}`);
+  if (s.split_column) bits.push(`split ${s.split_column}`);
+  return bits.join(' · ');
+}
+
+function mlCvSettingsSummary(cv) {
+  if (!cv) return 'off';
+  return `${cv.method || 'auto'} · ${cv.folds != null ? cv.folds + '-fold' : 'fold'} · ${cv.scoring || 'default'}`;
+}
+
+function mlPreprocessingSummary(pre) {
+  pre = pre || {};
+  const n = pre.numeric || {}, c = pre.categorical || {};
+  const nc = (pre.numeric_columns || []).length, cc = (pre.categorical_columns || []).length;
+  return `Numeric ${nc} · impute ${n.impute || 'default'} · scaler ${n.scaler || 'none'}; Categorical ${cc} · impute ${c.impute || 'default'} · encoder ${c.encoder || 'default'}`;
+}
+
+function mlPreprocessingValue(pre, label) {
+  pre = pre || {};
+  const n = pre.numeric || {}, c = pre.categorical || {};
+  switch (label) {
+    case 'Numeric columns': return String((pre.numeric_columns || []).length);
+    case 'Numeric impute': return n.impute || 'default';
+    case 'Numeric scaler': return n.scaler || 'none';
+    case 'Categorical columns': return String((pre.categorical_columns || []).length);
+    case 'Categorical impute': return c.impute || 'default';
+    case 'Categorical encoder': return c.encoder || 'default';
+    default: return '—';
+  }
+}
+
+function mlPreprocessingRows() {
+  return [
+    ['Numeric columns', 'Numeric columns'],
+    ['Numeric impute', 'Numeric impute'],
+    ['Numeric scaler', 'Numeric scaler'],
+    ['Categorical columns', 'Categorical columns'],
+    ['Categorical impute', 'Categorical impute'],
+    ['Categorical encoder', 'Categorical encoder'],
+  ];
+}
+
+function mlCompareTestMetric(r) {
+  const m = r.metrics && r.metrics.test;
+  if (!m) return 'n/a (no test metrics)';
+  if (r.task === 'classification') {
+    const acc = m.accuracy != null ? Number(m.accuracy).toFixed(3) : 'n/a';
+    const f1 = m.f1_macro != null ? Number(m.f1_macro).toFixed(3) : 'n/a';
+    return `acc ${acc} · f1 ${f1}`;
+  }
+  const r2 = m.r2 != null ? Number(m.r2).toFixed(3) : 'n/a';
+  const rmse = m.rmse != null ? Number(m.rmse).toFixed(3) : 'n/a';
+  return `R² ${r2} · RMSE ${rmse}`;
+}
+
+function mlCompareCvText(r) {
+  const cv = r.metrics && r.metrics.cv;
+  if (!cv) return 'no CV';
+  return `${mlMetricNum(cv.mean)} ± ${mlMetricNum(cv.std)} (${cv.folds != null ? cv.folds : '?'}-fold)`;
+}
+
+function mlCompareSetupRows() {
+  return [
+    ['Status', (r) => mlExpStatusText(r.status)],
+    ['Model', (r) => r.model_family || '—'],
+    ['Dataset', (r) => r.dataset || '—'],
+    ['Target', (r) => r.target_column || '—'],
+    ['Task', (r) => r.task || '—'],
+    ['Features', (r) => { const f = r.feature_columns || []; return f.length ? `${f.length} feature${f.length === 1 ? '' : 's'}` : 'All non-target'; }],
+    ['Split', (r) => mlSplitSummary(r.split)],
+    ['Preprocessing', (r) => mlPreprocessingSummary(r.preprocessing)],
+    ['CV settings', (r) => mlCvSettingsSummary(r.cv)],
+    ['Seed', (r) => String(r.seed == null ? '—' : r.seed)],
+    ['Runtime', (r) => r.runtime_sec == null ? '—' : `${r.runtime_sec}s`],
+    ['Test metric', mlCompareTestMetric],
+    ['CV result', mlCompareCvText],
+  ];
+}
+
+function mlCompareTable(rows, rowDefs, highlightDiff) {
+  const head = `<tr><th>Field</th>${rows.map((r) =>
+    `<th>${mlEsc(r.name || r.experiment_id.slice(0, 12))}<span class="ml-exp-id">${mlEsc(r.experiment_id)}</span></th>`).join('')}</tr>`;
+  const body = rowDefs.map(([label, fn]) => {
+    const vals = rows.map((r) => String(fn(r) == null ? '—' : fn(r)));
+    const diff = highlightDiff && new Set(vals).size > 1;
+    return `<tr><th>${mlEsc(label)}</th>${vals.map((v) =>
+      `<td class="${diff ? 'ml-diff' : ''}">${mlEsc(v.slice(0, 400))}</td>`).join('')}</tr>`;
+  }).join('');
+  return `<div class="ml-table-wrap"><table class="ml-table ml-compare-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+}
+
+function mlCompareMetricsHtml(rows) {
+  const groups = new Map();
+  rows.forEach((r) => {
+    const t = r.task || 'classification';
+    if (!groups.has(t)) groups.set(t, []);
+    groups.get(t).push(r);
+  });
+  let h = '';
+  for (const [task, group] of groups) {
+    const defs = mlMetricDefs(task);
+    h += `<div class="ml-compare-metric-group"><h5>${mlEsc(task)} metrics</h5><div class="ml-table-wrap"><table class="ml-table"><thead><tr><th>Metric</th>` +
+      group.map((r) => `<th>${mlEsc(r.name || r.experiment_id.slice(0, 12))}</th>`).join('') + `</tr></thead><tbody>`;
+    for (const d of defs) {
+      h += `<tr><th>${mlEsc(d.label)}</th>${group.map((r) => `<td>${mlMetricCell(r.metrics && r.metrics.test, d.key)}</td>`).join('')}</tr>`;
+    }
+    h += `<tr class="ml-cv-row"><th>CV mean ± std</th>${group.map((r) => `<td>${mlCompareCvText(r)}</td>`).join('')}</tr>`;
+    h += `</tbody></table></div></div>`;
+  }
+  return h;
+}
+
+function mlCompareCvTable(rows) {
+  const cvs = rows.map((r) => ({ r, cv: r.metrics && r.metrics.cv }));
+  const maxFolds = cvs.reduce((mx, x) => Math.max(mx, x.cv && Array.isArray(x.cv.scores) ? x.cv.scores.length : 0), 0);
+  const head = `<tr><th>Fold</th>${rows.map((r) => `<th>${mlEsc(r.name || r.experiment_id.slice(0, 12))}</th>`).join('')}</tr>`;
+  if (!maxFolds) {
+    return `<div class="ml-table-wrap"><table class="ml-table"><thead>${head}</thead><tbody>` +
+      `<tr><th>Mean ± std</th>${cvs.map((x) => `<td>${x.cv ? `${mlMetricNum(x.cv.mean)} ± ${mlMetricNum(x.cv.std)}` : 'no CV'}</td>`).join('')}</tr>` +
+      `</tbody></table></div><div class="ml-hint">Individual fold scores are not available in these summaries.</div>`;
+  }
+  const foldRows = Array.from({ length: maxFolds }, (_, i) => `<tr><th>${i + 1}</th>${rows.map((r) => {
+    const s = r.metrics && r.metrics.cv && Array.isArray(r.metrics.cv.scores) ? r.metrics.cv.scores[i] : null;
+    return `<td>${s == null ? '—' : mlMetricNum(s)}</td>`;
+  }).join('')}</tr>`).join('');
+  const summaryRows = `<tr><th>Mean</th>${rows.map((r) => `<td>${r.metrics && r.metrics.cv ? mlMetricNum(r.metrics.cv.mean) : '—'}</td>`).join('')}</tr>` +
+    `<tr><th>Std</th>${rows.map((r) => `<td>${r.metrics && r.metrics.cv ? mlMetricNum(r.metrics.cv.std) : '—'}</td>`).join('')}</tr>`;
+  return `<div class="ml-table-wrap"><table class="ml-table"><thead>${head}</thead><tbody>${foldRows}${summaryRows}</tbody></table></div>` +
+    `<div class="ml-hint">Cross-validation scores are from training folds; mean and standard deviation summarize them.</div>`;
+}
+
+function mlCompareHyperparametersTable(rows) {
+  const keys = new Set();
+  rows.forEach((r) => Object.keys(r.model_params || {}).forEach((k) => keys.add(k)));
+  if (!keys.size) return `<div class="ml-hint">No overridden hyperparameters.</div>`;
+  const ks = [...keys].sort();
+  const head = `<tr><th>Parameter</th>${rows.map((r) => `<th>${mlEsc(r.name || r.experiment_id.slice(0, 12))}</th>`).join('')}</tr>`;
+  const body = ks.map((k) => {
+    const vals = rows.map((r) => {
+      const v = r.model_params && r.model_params[k];
+      return v == null ? '—' : (typeof v === 'object' ? mlStableString(v) : String(v));
+    });
+    const diff = new Set(vals).size > 1;
+    return `<tr><th>${mlEsc(k)}</th>${vals.map((v) => `<td class="${diff ? 'ml-diff' : ''}">${mlEsc(v.slice(0, 200))}</td>`).join('')}</tr>`;
+  }).join('');
+  return `<div class="ml-table-wrap"><table class="ml-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+}
+
+function mlComparePreprocessingTable(rows) {
+  const defs = mlPreprocessingRows().map(([label, key]) => [label, (r) => mlPreprocessingValue(r.preprocessing, key)]);
+  return mlCompareTable(rows, defs, true);
+}
+
+function mlCompareConfigDetails(rows) {
+  return `<div class="ml-compare-exps">` + rows.map((r) => {
+    const pre = r.preprocessing || {};
+    const split = r.split || {};
+    const cv = r.cv || null;
+    return `<details class="ml-compare-exp"><summary>${mlEsc(r.name || r.experiment_id.slice(0, 12))} · ${mlEsc(r.model_family || '—')}</summary>
+      <div class="ml-config-block"><h5>Setup</h5>
+        <div class="ml-config-row"><span>Dataset</span><code>${mlEsc(r.dataset || '—')}</code></div>
+        <div class="ml-config-row"><span>Target</span><code>${mlEsc(r.target_column || '—')}</code></div>
+        <div class="ml-config-row"><span>Features</span><code>${mlEsc((r.feature_columns || []).length ? `${(r.feature_columns || []).length} features` : 'All non-target')}</code></div>
+        <div class="ml-config-row"><span>Seed</span><code>${mlEsc(r.seed == null ? '—' : r.seed)}</code></div>
+        <div class="ml-config-row"><span>Runtime</span><code>${mlEsc(r.runtime_sec == null ? '—' : `${r.runtime_sec}s`)}</code></div>
+      </div>
+      <div class="ml-config-block"><h5>Split</h5><div class="ml-config-value">${mlConfigValue(split)}</div></div>
+      <div class="ml-config-block"><h5>Preprocessing</h5><div class="ml-config-value">${mlConfigValue(pre)}</div></div>
+      <div class="ml-config-block"><h5>Model &amp; hyperparameters</h5>
+        <div class="ml-config-row"><span>Family</span><code>${mlEsc(r.model_family || '—')}</code></div>
+        <div class="ml-config-value">${mlConfigValue(r.model_params || {})}</div>
+      </div>
+      <div class="ml-config-block"><h5>Cross-validation</h5><div class="ml-config-value">${cv ? mlConfigValue(cv) : '<span class="ml-config-nil">Off</span>'}</div></div>
+    </details>`;
+  }).join('') + `</div>`;
+}
+
+function mlCompareHtml(rows) {
+  const analysis = mlCompareAnalysis(rows);
+  const note = analysis.comparable
+    ? `<div class="ml-note ml-note-info">Same dataset, target, task, split and preprocessing. Differences reflect model, hyperparameters, seed and/or CV settings.</div>`
+    : `<div class="ml-warn"><i data-lucide="triangle-alert"></i><div><strong>Not directly comparable</strong><span>These experiments differ in ${mlEsc(analysis.reasons.join(', '))}. Metrics are shown side-by-side for reference; do not rank these runs.</span></div></div>`;
+  return `<div class="ml-compare">
+    <div class="ml-compare-head"><div><h4>Experiment comparison</h4><span class="ml-hint">${rows.length} experiments · no ranking — factual side-by-side only</span></div></div>
+    ${note}
+    <div class="ml-compare-section"><h5>At a glance</h5>${mlCompareTable(rows, mlCompareSetupRows(), true)}</div>
+    <div class="ml-compare-section"><h5>Test metrics</h5>${mlCompareMetricsHtml(rows)}</div>
+    <div class="ml-compare-section"><h5>Cross-validation</h5>${mlCompareCvTable(rows)}</div>
+    <details class="ml-compare-details"><summary>Configuration details</summary>
+      <div class="ml-compare-section"><h5>Hyperparameters</h5>${mlCompareHyperparametersTable(rows)}</div>
+      <div class="ml-compare-section"><h5>Preprocessing differences</h5>${mlComparePreprocessingTable(rows)}</div>
+      <div class="ml-compare-section"><h5>Per-experiment configuration</h5>${mlCompareConfigDetails(rows)}</div>
+      <details class="ml-compare-raw"><summary>Raw compare data</summary>${rows.map((r) =>
+        `<div class="ml-raw-experiment"><strong>${mlEsc(r.name || r.experiment_id.slice(0, 12))}</strong><pre>${mlEsc(JSON.stringify(r, null, 2))}</pre></div>`).join('')}</details>
+    </details>
+  </div>`;
+}
+
 async function mlCompareSelected() {
   const box = document.getElementById('ml-compare');
   if (!box) return;
@@ -2039,40 +2663,12 @@ async function mlCompareSelected() {
   try {
     const data = await mlApi(`/api/ml/experiments/compare?ids=${mlPanelSelected.map(encodeURIComponent).join(',')}`);
     const rows = data.experiments || [];
-    const metricKeys = (task, metrics, part) => {
-      const m = (metrics || {})[part];
-      if (!m) return '—';
-      if (task === 'classification') return `acc ${mlNum(m.accuracy)} · f1 ${mlNum(m.f1_macro)}`;
-      return `R² ${m.r2 == null ? '—' : mlNum(m.r2)} · RMSE ${mlNum(m.rmse)}`;
-    };
-    const fields = [
-      ['experiment', (r) => `${r.name || r.experiment_id.slice(0, 12)}\n${r.experiment_id}`],
-      ['status', (r) => r.status],
-      ['dataset', (r) => r.dataset],
-      ['target', (r) => r.target_column],
-      ['features', (r) => (r.feature_columns || ['(all)']).join(', ')],
-      ['split', (r) => JSON.stringify(r.split)],
-      ['preprocessing', (r) => JSON.stringify(r.preprocessing)],
-      ['model', (r) => r.model_family],
-      ['hyperparameters', (r) => JSON.stringify(r.model_params)],
-      ['seed', (r) => String(r.seed)],
-      ['cv', (r) => JSON.stringify(r.cv)],
-      ['train', (r) => metricKeys(r.task, r.metrics, 'train')],
-      ['validation', (r) => metricKeys(r.task, r.metrics, 'validation')],
-      ['test', (r) => metricKeys(r.task, r.metrics, 'test')],
-      ['cv result', (r) => (r.metrics && r.metrics.cv) ? `${r.metrics.cv.mean} ± ${r.metrics.cv.std}` : '—'],
-      ['runtime', (r) => (r.runtime_sec == null ? '—' : `${r.runtime_sec}s`)],
-    ];
-    box.innerHTML = `<div class="ml-table-wrap"><table class="ml-table"><thead><tr><th>field</th>` +
-      rows.map((r) => `<th>${mlEsc(r.name || r.experiment_id.slice(0, 12))}</th>`).join('') +
-      `</tr></thead><tbody>` +
-      fields.map(([label, fn]) => `<tr><td><strong>${mlEsc(label)}</strong></td>` +
-        rows.map((r) => `<td>${mlEsc(String(fn(r) == null ? '—' : fn(r)).slice(0, 300))}</td>`).join('') +
-        `</tr>`).join('') + `</tbody></table></div>`;
+    if (rows.length < 2) {
+      box.innerHTML = `<div class="ml-hint">At least two experiments are required for comparison.</div>`;
+      return;
+    }
+    box.innerHTML = mlCompareHtml(rows);
   } catch (e) {
     box.innerHTML = `<div class="ml-error">${mlEsc(e.message)}</div>`;
   }
 }
-
-
-

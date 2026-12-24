@@ -676,10 +676,19 @@ def _summarize_metrics(metrics):
                           ('accuracy', 'balanced_accuracy', 'roc_auc', 'pr_auc', 'log_loss')}
             out[split]['f1_macro'] = (m.get('macro') or {}).get('f1')
             out[split]['f1_weighted'] = (m.get('weighted') or {}).get('f1')
+            # Expose the already-computed diagnostics so reports can render
+            # confusion matrices, per-class metrics and curves without
+            # recomputing them.
+            out[split]['labels'] = m.get('labels')
+            out[split]['confusion_matrix'] = m.get('confusion_matrix')
+            out[split]['per_class'] = m.get('per_class')
+            out[split]['roc_curve'] = m.get('roc_curve')
+            out[split]['pr_curve'] = m.get('pr_curve')
         else:
             out[split] = {k: m.get(k) for k in ('mae', 'mse', 'rmse', 'r2')}
     if metrics.get('cv'):
-        out['cv'] = {k: metrics['cv'].get(k) for k in ('method', 'folds', 'scoring', 'mean', 'std')}
+        out['cv'] = {k: metrics['cv'].get(k) for k in
+                     ('method', 'folds', 'scoring', 'mean', 'std', 'scores')}
     if metrics.get('importance'):
         out['importance'] = metrics.get('importance')
     return out

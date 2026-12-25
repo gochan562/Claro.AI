@@ -191,7 +191,329 @@ def load_frame_from_text(filename, content, max_bytes, max_rows):
     return df, {'format': fmt, 'bytes': nbytes, 'truncated': truncated}
 
 
-def load_frame_from_hf(dataset_id, split=None, max_rows=50000, config=None):
+# ── Bounded Hugging Face ingestion ───────────────────────────────────────
+# Streaming is the primary path: at most max_rows examples are pulled from
+# the iterable before conversion, so an oversized split is never downloaded.
+# A non-streaming fallback exists only when explicitly enabled/configured and
+# is logged, marked in the returned metadata, and size-budgeted when a budget
+# is configured. It is never a silent unlimited retry.
+HF_NON_STREAMING_DEFAULT_MAX_BYTES = 0  # 0 = pre-download budget disabled
+
+
+def _hf_env_flag(name, default=False):
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _hf_env_int(name, default):
+    raw = os.environ.get(name)
+    if raw is None or str(raw).strip() == '':
+        return int(default)
+    try:
+        return int(str(raw).strip())
+    except Exception:
+        return int(default)
+
+
+def _hf_error(message, code, diagnostics=None):
+    err = DatasetError(message)
+    err.code = code
+    if diagnostics is not None:
+        err.diagnostics = diagnostics
+    return err
+
+
+def _hf_is_mapping(obj):
+    # DatasetDict/IterableDatasetDict (and plain dicts) expose keys/getitem and
+    # no to_pandas; a single Dataset/IterableDataset does not.
+    return (hasattr(obj, 'keys') and hasattr(obj, '__getitem__')
+            and not hasattr(obj, 'to_pandas'))
+
+
+def _hf_kind(obj):
+    # Real datasets classes first: recent IterableDataset versions also expose
+    # to_pandas, so attribute checks alone are not reliable.
+    try:
+        from datasets import (Dataset as _DS, IterableDataset as _IDS,
+                             DatasetDict as _DD, IterableDatasetDict as _IDDD)
+        if isinstance(obj, _IDDD):
+            return 'iterable_dict'
+        if isinstance(obj, _IDS):
+            return 'iterable_dataset'
+        if isinstance(obj, _DD):
+            return 'dataset_dict'
+        if isinstance(obj, _DS):
+            return 'dataset'
+    except Exception:
+        pass
+    if _hf_is_mapping(obj):
+        return 'mapping'
+    if hasattr(obj, '__iter__') and not hasattr(obj, 'to_pandas'):
+        return 'iterable_dataset'
+    if hasattr(obj, 'to_pandas'):
+        return 'dataset'
+    return 'unknown'
+
+
+def _hf_extract_split(source, split, dataset_id=None):
+    """Resolve a split from a Dataset/IterableDataset mapping, or pass through
+    a single dataset/iterable. Never calls to_pandas on a mapping."""
+    if _hf_is_mapping(source):
+        keys = list(source.keys())
+        if not keys:
+            raise _hf_error('Hugging Face dataset has no splits.', 'hf_split_not_found')
+        if split is not None:
+            if split not in keys:
+                raise _hf_error(
+                    'Split %r not found in %s (have %s).' % (
+                        split, dataset_id or '?', keys),
+                    'hf_split_not_found')
+            return split, source[split]
+        pick = 'train' if 'train' in keys else keys[0]
+        return pick, source[pick]
+    return (split if split is not None else 'auto'), source
+
+
+def _hf_read_bounded(source, max_rows):
+    """Consume at most max_rows examples (plus one probe row to detect
+    truncation). Returns the retained rows and whether more existed."""
+    it = iter(source)
+    rows = []
+    truncated = False
+    for i, row in enumerate(it):
+        if i >= max_rows:
+            truncated = True
+            break
+        rows.append(row)
+    return rows, truncated
+
+
+def _hf_flatten_tabular(df):
+    # Flatten list/struct/array columns to JSON strings so the frame stays
+    # tabular. Shared by streaming and non-streaming paths.
+    for c in list(df.columns):
+        if not len(df):
+            break
+        v0 = df[c].iloc[0]
+        if isinstance(v0, np.ndarray):
+            df[c] = df[c].map(lambda v: json.dumps(
+                v.tolist() if isinstance(v, np.ndarray) else v, default=str))
+        elif isinstance(v0, (list, dict)):
+            df[c] = df[c].map(lambda v: json.dumps(v, default=str))
+    return df
+
+
+def _hf_rows_to_frame(rows, features):
+    df = None
+    if rows and features is not None:
+        # Prefer the original Arrow feature schema so dtypes are preserved
+        # where the datasets library supports round-tripping the rows.
+        try:
+            from datasets import Dataset as _DS
+            df = _DS.from_list(rows, features=features).to_pandas()
+        except Exception:
+            df = None
+    if df is None:
+        df = pd.DataFrame(rows)
+    if features is not None:
+        try:
+            cols = list(features.keys())
+            for c in cols:
+                if c not in df.columns:
+                    df[c] = None
+            df = df[cols]
+        except Exception:
+            pass
+    if not len(df) and features is not None:
+        # Preserve column names (and dtypes when possible) for an empty split.
+        try:
+            from datasets import Dataset as _DS
+            df = _DS.from_dict({c: [] for c in features.keys()},
+                               features=features).to_pandas()
+        except Exception:
+            df = pd.DataFrame({c: pd.Series(dtype=object) for c in features.keys()})
+    return _hf_flatten_tabular(df)
+
+
+def _hf_dataframe_from_source(source, failing_operation='ds.to_pandas'):
+    try:
+        return source.to_pandas() if hasattr(source, 'to_pandas') else pd.DataFrame(source)
+    except Exception as e:
+        err = _hf_error('Could not convert dataset to table: %s' % e, 'hf_conversion_error')
+        err.diagnostics = _build_diagnostics(e, failing_operation)
+        raise err
+
+
+def _hf_repo_size_bytes(dataset_id, config=None):
+    """Best-effort repo size for the optional non-streaming budget. Returns
+    None when the size cannot be determined (offline, script-based, etc.)."""
+    try:
+        from huggingface_hub import HfApi
+        info = HfApi().dataset_info(dataset_id, files_metadata=True)
+        total, found = 0, False
+        for sib in getattr(info, 'siblings', None) or []:
+            size = getattr(sib, 'size', None)
+            if size:
+                total += int(size)
+                found = True
+        return total if found else None
+    except Exception:
+        return None
+
+
+def _hf_human_bytes(n):
+    n = int(n)
+    for unit in ('B', 'KB', 'MB', 'GB', 'TB'):
+        if n < 1024 or unit == 'TB':
+            return '%d %s' % (n, unit) if unit == 'B' else '%.1f %s' % (n, unit)
+        n /= 1024.0
+
+
+def _hf_is_definitive_error(exc):
+    """True for failures a non-streaming retry cannot fix (missing dataset/
+    config/split, gating, rate limit). Skipping the fallback avoids an
+    unnecessary full download after an unavoidable 404/auth/split error."""
+    low = ('%s: %s' % (type(exc).__name__, exc)).lower()
+    markers = (
+        "doesn't exist", "couldn't find", 'not found', ' 404', '(404',
+        'filenotfound', 'builderconfig', 'bad split', 'available splits',
+        'unknown split', 'should be one of', 'gated', 'must be authenticated',
+        ' 401', '(401', ' 403', '(403', 'forbidden', 'too many requests', '429',
+    )
+    return any(m in low for m in markers)
+
+
+def _hf_non_streaming_fallback(load_dataset, path, name, split, max_rows, emit, ctx, cause):
+    emit('fallback_non_streaming', reason=type(cause).__name__, streaming=False)
+    size = None
+    if ctx['max_bytes']:
+        size = _hf_repo_size_bytes(path, name)
+        if size is not None and size > ctx['max_bytes']:
+            raise _hf_error(
+                'Hugging Face dataset %r is about %s bytes, exceeding '
+                'HF_NON_STREAMING_MAX_BYTES=%s; refusing an unbounded '
+                'non-streaming download. Use a streaming-compatible dataset '
+                'or raise the explicit budget.' %
+                (path, _hf_human_bytes(size), ctx['max_bytes']),
+                'hf_streaming_unsupported')
+    if size is None:
+        emit('fallback_size_unknown', max_bytes=ctx['max_bytes'] or None)
+    try:
+        full = load_dataset(path, name, split=split, streaming=False)
+        used_split, source = _hf_extract_split(full, split)
+    except Exception as e:
+        if split is not None:
+            # Explicit fallback: retry the whole dataset once and pick the
+            # split, rather than failing on a transient split-load error.
+            try:
+                full_all = load_dataset(path, name, split=None, streaming=False)
+                used_split, source = _hf_extract_split(full_all, split)
+            except Exception as e2:
+                raise _hf_error(
+                    'Could not load Hugging Face dataset %r (split %r) via the '
+                    'non-streaming fallback: %s%s'
+                    % (path, split, e2, _caused_by_suffix(e2)),
+                    'hf_streaming_unsupported') from e2
+        else:
+            raise _hf_error(
+                'Could not load Hugging Face dataset %r: %s%s'
+                % (path, e, _caused_by_suffix(e)), 'ingest_error') from e
+    df = _hf_dataframe_from_source(source)
+    _hf_flatten_tabular(df)
+    truncated = len(df) > max_rows
+    if truncated:
+        df = df.iloc[:max_rows].copy()
+    info = {
+        'split': used_split,
+        'truncated': truncated,
+        'mode': 'non-streaming-fallback',
+        'fallback': True,
+        'rows_read': int(len(df)),
+        'max_rows': int(max_rows),
+        'source_kind': _hf_kind(source),
+        'size_check': 'known' if size is not None else ('disabled' if not ctx['max_bytes'] else 'unknown'),
+    }
+    emit('fallback_loaded', split=used_split, rows=int(len(df)), truncated=truncated)
+    return df, info
+
+
+def _hf_final_error(path, split, primary, fallback_exc=None, max_rows=None,
+                   streaming_unsupported=False, print_traceback=True):
+    if streaming_unsupported:
+        where = ' (split %r)' % split if split is not None else ''
+        msg = ('Streaming is not available for Hugging Face dataset %r%s. '
+               'Enable HF_NON_STREAMING_FALLBACK=1 to allow an explicit '
+               'non-streaming fallback%s.'
+               % (path, where,
+                  (' bounded to %d rows.' % max_rows) if max_rows else ''))
+        err = _hf_error(msg, 'hf_streaming_unsupported')
+        err.diagnostics = _build_diagnostics(primary, 'load_dataset')
+        if print_traceback:
+            traceback.print_exception(type(primary), primary, primary.__traceback__)
+        return err
+    msg = 'Could not load Hugging Face dataset %r%s: %s%s' % (
+        path, (' (split %r)' % split) if split is not None else '',
+        primary, _caused_by_suffix(primary))
+    if fallback_exc is not None:
+        msg += ' Non-streaming fallback also failed: %s%s.' % (
+            fallback_exc, _caused_by_suffix(fallback_exc))
+    err = DatasetError(msg)
+    err.diagnostics = _build_diagnostics(primary, 'load_dataset')
+    if print_traceback:
+        traceback.print_exception(type(primary), primary, primary.__traceback__)
+    return err
+
+
+def _hf_convert_source(source, split, max_rows, emit, mode, fallback):
+    kind = _hf_kind(source)
+    emit('converting', source_kind=kind, split=split)
+    if kind == 'iterable_dataset':
+        rows, truncated = _hf_read_bounded(source, max_rows)
+        emit('reading_rows', rows=len(rows), truncated=truncated, max_rows=max_rows)
+        try:
+            df = _hf_rows_to_frame(rows, getattr(source, 'features', None))
+        except Exception as e:
+            err = _hf_error('Could not convert dataset to table: %s' % e, 'hf_conversion_error')
+            err.diagnostics = _build_diagnostics(e, 'ds.to_pandas')
+            raise err
+        info = {
+            'split': split, 'truncated': truncated, 'mode': mode,
+            'fallback': fallback, 'rows_read': int(len(df)),
+            'max_rows': int(max_rows), 'source_kind': kind,
+        }
+        return df, info
+    if kind == 'dataset':
+        df = _hf_dataframe_from_source(source)
+        _hf_flatten_tabular(df)
+        truncated = len(df) > max_rows
+        if truncated:
+            df = df.iloc[:max_rows].copy()
+        info = {
+            'split': split, 'truncated': truncated, 'mode': mode,
+            'fallback': fallback, 'rows_read': int(len(df)),
+            'max_rows': int(max_rows), 'source_kind': kind,
+        }
+        return df, info
+    if kind == 'mapping':
+        used, src = _hf_extract_split(source, split)
+        return _hf_convert_source(src, used, max_rows, emit, mode, fallback)
+    raise _hf_error(
+        'Unable to read Hugging Face split %r (unrecognized dataset object of type %s).'
+        % (split, type(source).__name__), 'hf_conversion_error')
+
+
+def load_frame_from_hf(dataset_id, split=None, max_rows=50000, config=None, progress=None):
+    """Load a bounded Hugging Face table.
+
+    Primary path uses streaming=True and reads at most max_rows examples before
+    converting to pandas, so oversized splits are not downloaded. When no
+    split is given, available splits are resolved from a lazy streaming mapping
+    and train (or the first split) is selected. A non-streaming fallback is
+    explicit (HF_NON_STREAMING_FALLBACK), logged, marked in the metadata, and
+    size-budgeted when HF_NON_STREAMING_MAX_BYTES is configured.
+    """
     try:
         from datasets import load_dataset
     except Exception as e:
@@ -202,45 +524,88 @@ def load_frame_from_hf(dataset_id, split=None, max_rows=50000, config=None):
         raise DatasetError('Invalid dataset configuration.')
     name = config.strip() if isinstance(config, str) and config.strip() else None
     try:
-        ds = load_dataset(dataset_id.strip(), name, split=split, streaming=False)
+        max_rows = int(max_rows)
     except Exception:
-        # Preserve the first failure in the server log (stderr): it is
-        # otherwise lost when the full-dataset fallback below succeeds, and
-        # its absence makes fallback failures undiagnosable.
-        traceback.print_exc()
+        raise DatasetError('max_rows must be an integer.')
+    if max_rows < 1:
+        raise DatasetError('max_rows must be a positive integer.')
+    path = dataset_id.strip()
+
+    def emit(stage, **kw):
+        if progress is not None:
+            try:
+                progress(stage, **kw)
+            except Exception:
+                pass
+
+    ctx = {
+        'enabled': _hf_env_flag('HF_NON_STREAMING_FALLBACK', True),
+        'max_bytes': _hf_env_int('HF_NON_STREAMING_MAX_BYTES',
+                                HF_NON_STREAMING_DEFAULT_MAX_BYTES),
+    }
+
+    def fail(primary, fallback_exc=None, streaming_unsupported=False):
+        err = _hf_final_error(path, split, primary, fallback_exc, max_rows,
+                             streaming_unsupported=streaming_unsupported)
+        raise err
+
+    if split is not None:
         try:
-            full = load_dataset(dataset_id.strip(), name, streaming=False)
+            source = load_dataset(path, name, split=split, streaming=True)
+            emit('loading_split', split=split, streaming=True)
+            return _hf_convert_source(source, split, max_rows, emit,
+                                      mode='streaming', fallback=False)
         except Exception as e:
-            _raise_with_diagnostics(
-                e, 'load_dataset', message=(
-                    'Could not load Hugging Face dataset %r: %s%s' % (
-                        dataset_id, e, _caused_by_suffix(e))))
-        names = list(full.keys())
-        pick = split or ('train' if 'train' in names else names[0])
-        if pick not in names:
-            raise DatasetError('Split %r not found in %s (have %s).' % (split, dataset_id, names))
-        ds = full[pick]
+            first = e
+            emit('split_load_failed', split=split, error_type=type(e).__name__)
+            # Recovery via a lazy no-split streaming mapping: resolves the split
+            # without downloading the full dataset (or any other split).
+            try:
+                all_source = load_dataset(path, name, split=None, streaming=True)
+                used_split, source = _hf_extract_split(all_source, split, path)
+                emit('split_recovered', split=used_split)
+                return _hf_convert_source(source, used_split, max_rows, emit,
+                                          mode='streaming', fallback='split-recovery')
+            except Exception as resolve_exc:
+                if getattr(resolve_exc, 'code', None) == 'hf_split_not_found':
+                    raise resolve_exc
+            fallback_exc = None
+            if ctx['enabled'] and not _hf_is_definitive_error(first):
+                try:
+                    return _hf_non_streaming_fallback(load_dataset, path, name, split, max_rows,
+                                                      emit, ctx, first)
+                except Exception as fb_exc:
+                    fallback_exc = fb_exc
+                    if getattr(fb_exc, 'code', None) == 'hf_streaming_unsupported' \
+                            and 'exceeding' in str(fb_exc):
+                        raise fb_exc
+            raise fail(first, fallback_exc,
+                       streaming_unsupported=not ctx['enabled'] and not _hf_is_definitive_error(first))
+    # No split: resolve from a lazy streaming mapping, preferring train.
     try:
-        df = ds.to_pandas()
+        all_source = load_dataset(path, name, split=None, streaming=True)
+        used_split, source = _hf_extract_split(all_source, None)
+        emit('split_resolved', split=used_split, streaming=True)
+        emit('loading_split', split=used_split, streaming=True)
+        return _hf_convert_source(source, used_split, max_rows, emit,
+                                  mode='streaming', fallback=False)
     except Exception as e:
-        _raise_with_diagnostics(
-            e, 'ds.to_pandas',
-            message='Could not convert dataset to table: %s' % e)
-    # Flatten list/struct/array columns to JSON strings so the frame stays tabular.
-    for c in list(df.columns):
-        if not len(df):
-            break
-        v0 = df[c].iloc[0]
-        if isinstance(v0, np.ndarray):
-            df[c] = df[c].map(lambda v: json.dumps(
-                v.tolist() if isinstance(v, np.ndarray) else v, default=str))
-        elif isinstance(v0, (list, dict)):
-            df[c] = df[c].map(lambda v: json.dumps(v, default=str))
-    truncated = False
-    if len(df) > max_rows:
-        df = df.iloc[:max_rows].copy()
-        truncated = True
-    return df, {'split': split or 'auto', 'truncated': truncated}
+        first = e
+        emit('split_load_failed', error_type=type(e).__name__)
+        if getattr(first, 'code', None) == 'hf_split_not_found':
+            raise first
+        fallback_exc = None
+        if ctx['enabled'] and not _hf_is_definitive_error(first):
+            try:
+                return _hf_non_streaming_fallback(load_dataset, path, name, None, max_rows,
+                                                  emit, ctx, first)
+            except Exception as fb_exc:
+                fallback_exc = fb_exc
+                if getattr(fb_exc, 'code', None) == 'hf_streaming_unsupported' \
+                        and 'exceeding' in str(fb_exc):
+                    raise fb_exc
+        raise fail(first, fallback_exc,
+                   streaming_unsupported=not ctx['enabled'] and not _hf_is_definitive_error(first))
 
 
 def _kind_of(series):

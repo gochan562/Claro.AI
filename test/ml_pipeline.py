@@ -5,11 +5,14 @@ Covers: dataset parsing, schema detection, target validation, preprocessing
 classification + regression training, metric validity, prediction, artifact
 creation, experiment serialization/reload, CV, and search limits.
 """
+import contextlib
+import io
 import json
 import os
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 
 import numpy as np
@@ -587,6 +590,303 @@ class HfIngestErrorsTest(unittest.TestCase):
             self.assertEqual(df['tags'].iloc[1], '[3]')
         finally:
             sys.modules.pop('datasets', None)
+
+
+class HfStreamingIngestTest(unittest.TestCase):
+    """Bounded HF streaming ingestion, split resolution, explicit fallback and
+    error taxonomy. All Hugging Face access is stubbed (offline)."""
+
+    def _install(self, fake):
+        if not hasattr(self, '_saved_datasets'):
+            self._saved_datasets = sys.modules.get('datasets')
+        sys.modules['datasets'] = fake
+
+    def _restore(self):
+        if getattr(self, '_saved_datasets', None) is None:
+            sys.modules.pop('datasets', None)
+        else:
+            sys.modules['datasets'] = self._saved_datasets
+
+    def tearDown(self):
+        self._restore()
+        os.environ.pop('HF_NON_STREAMING_FALLBACK', None)
+        os.environ.pop('HF_NON_STREAMING_MAX_BYTES', None)
+
+    def _fake_loader(self, splits, *, streaming_error=False, error_message=None,
+                     materialize_fallback=False, records=None):
+        created = []
+        mappings = []
+
+        class Iterable:
+            def __init__(self, rows):
+                self._rows = rows
+                self.consumed = 0
+                self.features = None
+
+            def __iter__(self):
+                for row in self._rows:
+                    self.consumed += 1
+                    yield row
+
+        class Materialized:
+            def __init__(self, rows):
+                self._df = pd.DataFrame(rows)
+                self.features = None
+
+            def to_pandas(self):
+                return self._df.copy()
+
+        fake = types.ModuleType('datasets')
+
+        def load_dataset(dataset_id, name=None, split=None, streaming=False):
+            if records is not None:
+                records.append({'dataset_id': dataset_id, 'name': name,
+                                'split': split, 'streaming': streaming})
+            if streaming and streaming_error:
+                raise ValueError(error_message or 'Streaming not supported for this dataset')
+            if split is None:
+                mapping = {}
+                for key, rows in splits.items():
+                    obj = (Materialized(rows)
+                           if (materialize_fallback and not streaming) else Iterable(rows))
+                    created.append(obj)
+                    mapping[key] = obj
+                mappings.append(mapping)
+                return mapping
+            if split in splits:
+                obj = (Materialized(splits[split])
+                       if (materialize_fallback and not streaming) else Iterable(splits[split]))
+                created.append(obj)
+                return obj
+            raise ValueError(f'Unknown split {split!r}. Should be one of {list(splits)}')
+
+        fake.load_dataset = load_dataset
+        fake._created = created
+        fake._mappings = mappings
+        return fake
+
+    def test_streaming_respects_max_rows_and_bounded_consumption(self):
+        records = []
+        splits = {'train': [{'x': i, 's': f'v{i}'} for i in range(100)],
+                  'test': [{'x': 1}]}
+        fake = self._fake_loader(splits, records=records)
+        self._install(fake)
+        df, info = dm.load_frame_from_hf('owner/ds', split='train', max_rows=10)
+        self.assertEqual(len(df), 10)
+        self.assertTrue(info['truncated'])
+        self.assertEqual(info['mode'], 'streaming')
+        self.assertFalse(info['fallback'])
+        self.assertEqual(info['source_kind'], 'iterable_dataset')
+        self.assertEqual(list(df.columns), ['x', 's'])
+        self.assertEqual(int(df['x'].iloc[0]), 0)
+        self.assertEqual(int(df['x'].iloc[-1]), 9)
+        self.assertEqual(str(df['x'].dtype), 'int64')
+        # 10 retained rows plus one probe row to detect truncation; never 100.
+        self.assertEqual(fake._created[0].consumed, 11)
+        self.assertLess(fake._created[0].consumed, 100)
+        self.assertEqual(len(records), 1)
+        self.assertTrue(records[0]['streaming'])
+        self.assertEqual(records[0]['split'], 'train')
+
+    def test_streaming_preserves_columns_types_and_nested_flattening(self):
+        splits = {'train': [
+            {'n': 1, 'name': 'a', 'tags': [1, 2]},
+            {'n': 2, 'name': 'b', 'tags': [3]},
+        ]}
+        fake = self._fake_loader(splits)
+        self._install(fake)
+        df, info = dm.load_frame_from_hf('owner/ds', split='train', max_rows=10)
+        self.assertEqual(list(df.columns), ['n', 'name', 'tags'])
+        self.assertEqual(str(df['n'].dtype), 'int64')
+        self.assertEqual(df['tags'].iloc[0], '[1, 2]')
+        self.assertEqual(df['tags'].iloc[1], '[3]')
+        self.assertFalse(info['truncated'])
+        self.assertEqual(len(df), 2)
+
+    def test_no_split_prefers_train_and_does_not_touch_other_splits(self):
+        splits = {'train': [{'x': i} for i in range(5)],
+                  'test': [{'x': 999} for _ in range(100)]}
+        fake = self._fake_loader(splits)
+        self._install(fake)
+        df, info = dm.load_frame_from_hf('owner/ds', split=None, max_rows=1000)
+        self.assertEqual(info['split'], 'train')
+        self.assertEqual(len(df), 5)
+        self.assertFalse(info['truncated'])
+        mapping = fake._mappings[0]
+        self.assertEqual(len(mapping['train']._rows), 5)
+        self.assertEqual(mapping['train'].consumed, 5)
+        self.assertEqual(mapping['test'].consumed, 0)
+
+    def test_no_split_falls_back_to_first_available_split(self):
+        splits = {'validation': [{'x': i} for i in range(3)],
+                  'test': [{'x': i} for i in range(4)]}
+        fake = self._fake_loader(splits)
+        self._install(fake)
+        df, info = dm.load_frame_from_hf('owner/ds', split=None, max_rows=100)
+        self.assertEqual(info['split'], 'validation')
+        self.assertEqual(len(df), 3)
+
+    def test_missing_splits_structured_error_and_no_full_retry(self):
+        records = []
+        fake = self._fake_loader({'train': [{'x': 1}], 'test': [{'x': 2}]}, records=records)
+        self._install(fake)
+        with self.assertRaises(dm.DatasetError) as ctx:
+            dm.load_frame_from_hf('owner/ds', split='zzz', max_rows=10)
+        self.assertEqual(getattr(ctx.exception, 'code', None), 'hf_split_not_found')
+        self.assertIn('zzz', str(ctx.exception))
+        self.assertIn('train', str(ctx.exception))
+        self.assertTrue(all(r['streaming'] for r in records))
+
+        records2 = []
+        fake2 = self._fake_loader({}, records=records2)
+        self._install(fake2)
+        with self.assertRaises(dm.DatasetError) as ctx2:
+            dm.load_frame_from_hf('owner/ds', split=None, max_rows=10)
+        self.assertEqual(getattr(ctx2.exception, 'code', None), 'hf_split_not_found')
+        self.assertIn('no splits', str(ctx2.exception))
+        self.assertTrue(all(r['streaming'] for r in records2))
+
+    def test_split_load_failure_recovers_streaming_without_full_download(self):
+        import types
+        records = []
+
+        class Iterable:
+            def __init__(self, rows):
+                self._rows = rows
+
+            def __iter__(self):
+                for row in self._rows:
+                    yield row
+
+        fake = types.ModuleType('datasets')
+
+        def load_dataset(dataset_id, name=None, split=None, streaming=False):
+            records.append({'split': split, 'streaming': streaming})
+            if streaming and split is not None:
+                raise RuntimeError('transient split load failure')
+            if split is None:
+                return {'train': Iterable([{'x': 1}, {'x': 2}]),
+                        'test': Iterable([{'x': 3}])}
+            return Iterable([{'x': 99}])
+
+        fake.load_dataset = load_dataset
+        self._install(fake)
+        df, info = dm.load_frame_from_hf('owner/ds', split='train', max_rows=10)
+        self.assertEqual(len(df), 2)
+        self.assertEqual(info['mode'], 'streaming')
+        self.assertEqual(info['fallback'], 'split-recovery')
+        # Recovery used a lazy no-split streaming mapping; no full download.
+        self.assertTrue(all(r['streaming'] for r in records))
+
+    def test_budget_refuses_unbounded_non_streaming_download(self):
+        records = []
+        fake = self._fake_loader({'train': [{'x': i} for i in range(50)]},
+                                 streaming_error=True,
+                                 materialize_fallback=True, records=records)
+        self._install(fake)
+        os.environ['HF_NON_STREAMING_FALLBACK'] = '1'
+        os.environ['HF_NON_STREAMING_MAX_BYTES'] = '1024'
+        original = dm._hf_repo_size_bytes
+        dm._hf_repo_size_bytes = lambda *a, **k: 10 ** 9
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(dm.DatasetError) as ctx:
+                    dm.load_frame_from_hf('owner/ds', split='train', max_rows=10)
+        finally:
+            dm._hf_repo_size_bytes = original
+        self.assertEqual(getattr(ctx.exception, 'code', None), 'hf_streaming_unsupported')
+        self.assertIn('exceeding', str(ctx.exception))
+        # The budget was checked before any non-streaming download.
+        self.assertTrue(all(r['streaming'] for r in records))
+        from ml.experiment_runner import _classify_ingest_error
+        code, msg = _classify_ingest_error(ctx.exception)
+        self.assertEqual(code, 'hf_streaming_unsupported')
+        self.assertNotIn('Traceback', msg)
+
+    def test_unsupported_streaming_uses_bounded_explicit_fallback(self):
+        records = []
+        splits = {'train': [{'x': i} for i in range(50)]}
+        fake = self._fake_loader(splits, streaming_error=True,
+                                error_message='Streaming not supported for this script-based dataset',
+                                materialize_fallback=True, records=records)
+        self._install(fake)
+        os.environ['HF_NON_STREAMING_FALLBACK'] = '1'
+        df, info = dm.load_frame_from_hf('owner/ds', split='train', max_rows=7)
+        self.assertEqual(len(df), 7)
+        self.assertTrue(info['truncated'])
+        self.assertEqual(info['mode'], 'non-streaming-fallback')
+        self.assertTrue(info['fallback'])
+        self.assertTrue(any((not r['streaming']) and r['split'] == 'train' for r in records))
+
+    def test_fallback_disabled_never_downloads_full_dataset(self):
+        records = []
+        fake = self._fake_loader({'train': [{'x': i} for i in range(50)]},
+                                 streaming_error=True,
+                                 error_message='Streaming not supported for this dataset',
+                                 materialize_fallback=True, records=records)
+        self._install(fake)
+        os.environ['HF_NON_STREAMING_FALLBACK'] = '0'
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(dm.DatasetError) as ctx:
+                dm.load_frame_from_hf('owner/ds', split='train', max_rows=10)
+        self.assertEqual(getattr(ctx.exception, 'code', None), 'hf_streaming_unsupported')
+        self.assertTrue(all(r['streaming'] for r in records))
+
+    def test_config_and_split_are_passed_to_streaming_load(self):
+        records = []
+        fake = self._fake_loader({'train': [{'x': i} for i in range(5)]}, records=records)
+        self._install(fake)
+        df, info = dm.load_frame_from_hf('owner/ds', split='train', max_rows=10,
+                                        config='plain_text')
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]['name'], 'plain_text')
+        self.assertEqual(records[0]['split'], 'train')
+        self.assertTrue(records[0]['streaming'])
+        self.assertEqual(len(df), 5)
+        self.assertEqual(info['mode'], 'streaming')
+
+    def test_definitive_load_error_skips_fallback_and_preserves_taxonomy(self):
+        records = []
+        fake = self._fake_loader({'train': [{'x': 1}]},
+                                 streaming_error=True,
+                                 error_message="Dataset 'owner/ds' doesn't exist on the Hub or cannot be accessed.",
+                                 records=records)
+        self._install(fake)
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(dm.DatasetError) as ctx:
+                dm.load_frame_from_hf('owner/ds', split='train', max_rows=10)
+        self.assertTrue(all(r['streaming'] for r in records))
+        from ml.experiment_runner import _classify_ingest_error
+        code, msg = _classify_ingest_error(ctx.exception)
+        self.assertEqual(code, 'hf_dataset_not_found')
+        self.assertNotIn('Traceback', msg)
+
+    def test_streaming_preserves_real_schema_and_dtypes(self):
+        try:
+            import datasets as real_datasets
+            from datasets import Features, IterableDataset, Value
+        except Exception:
+            self.skipTest('the real datasets library is not installed')
+        yielded = []
+
+        def gen():
+            for i in range(100):
+                yielded.append(i)
+                yield {'n': i, 'name': f'v{i}'}
+
+        ds = IterableDataset.from_generator(
+            gen, features=Features({'n': Value('int64'), 'name': Value('string')}))
+        original = real_datasets.load_dataset
+        real_datasets.load_dataset = lambda *a, **k: ds
+        try:
+            df, info = dm.load_frame_from_hf('owner/ds', split='train', max_rows=10)
+        finally:
+            real_datasets.load_dataset = original
+        self.assertEqual(list(df.columns), ['n', 'name'])
+        self.assertEqual(str(df['n'].dtype), 'int64')
+        self.assertEqual(len(df), 10)
+        self.assertTrue(info['truncated'])
+        self.assertLessEqual(len(yielded), 11)
 
 
 class IngestDiagnosticsTest(unittest.TestCase):

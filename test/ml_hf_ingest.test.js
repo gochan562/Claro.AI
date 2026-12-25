@@ -178,6 +178,51 @@ async function run() {
   }
   }
 
+  // ── 2d. Configured ingestion timeout kills the subprocess and cleans the
+  // per-ingest workspace (no partial data.csv/manifest.json left behind).
+  {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ml-hf-timeout-'));
+    const wsLog = path.join(tmp, 'ws.txt');
+    const bin = writeFakeBin('ml-fake-slow.js',
+      `const fs = require('fs');\n` +
+      `const args = process.argv.slice(2);\n` +
+      `const ws = args[args.indexOf('--ws') + 1];\n` +
+      `const base = args[args.indexOf('--workspace-base') + 1];\n` +
+      `fs.mkdirSync(base + '/ml_workspaces/' + ws, { recursive: true });\n` +
+      `fs.writeFileSync(base + '/ml_workspaces/' + ws + '/data.csv', 'partial\\n');\n` +
+      `fs.writeFileSync(process.env.FAKE_WS_LOG, ws);\n` +
+      `setInterval(() => {}, 1000);\n`);
+    const oldBin = process.env.PYTHON_BIN;
+    const oldTimeout = process.env.HF_INGEST_TIMEOUT_MS;
+    const oldLog = process.env.FAKE_WS_LOG;
+    process.env.PYTHON_BIN = bin;
+    process.env.HF_INGEST_TIMEOUT_MS = '1500';
+    process.env.FAKE_WS_LOG = wsLog;
+    try {
+      await assert.rejects(
+        () => ml.ingestHf({ dataset_id: 'owner/ds', split: 'train' }),
+        (e) => {
+          assert.strictEqual(e.code, 'hf_timeout');
+          assert.strictEqual(e.status, 504);
+          assert.ok(/timed out/i.test(e.message));
+          return true;
+        });
+      const wsId = fs.readFileSync(wsLog, 'utf8').trim();
+      assert(!fs.existsSync(path.join(__dirname, '..', 'ml_workspaces', wsId)),
+        'partial workspace must be removed after a timeout');
+      ok('ingestion timeout terminates the subprocess and removes the workspace');
+    } finally {
+      if (oldBin === undefined) delete process.env.PYTHON_BIN;
+      else process.env.PYTHON_BIN = oldBin;
+      if (oldTimeout === undefined) delete process.env.HF_INGEST_TIMEOUT_MS;
+      else process.env.HF_INGEST_TIMEOUT_MS = oldTimeout;
+      if (oldLog === undefined) delete process.env.FAKE_WS_LOG;
+      else process.env.FAKE_WS_LOG = oldLog;
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.unlinkSync(bin);
+    }
+  }
+
   // ── 3. Live acceptance (tiny public dataset; skipped offline) ──
   if (!(await hasHfNetwork())) {
     console.log('⊘ live HF acceptance skipped (no Hugging Face network)');
@@ -193,6 +238,9 @@ async function run() {
     const manifest = JSON.parse(fs.readFileSync(
       path.join(__dirname, '..', 'ml_workspaces', out.workspace_id, 'manifest.json'), 'utf8'));
     assert.strictEqual(manifest.config, 'default');
+    assert.strictEqual(manifest.ingestion.mode, 'streaming', 'iris should stream');
+    assert.strictEqual(manifest.ingestion.rows_read, manifest.row_count);
+    assert.strictEqual(manifest.truncated, false);
     ok('live iris load (config=default, split=train, 150 rows)');
     try { fs.rmSync(path.join(__dirname, '..', 'ml_workspaces', out.workspace_id), { recursive: true, force: true }); } catch (_) {}
 
@@ -205,6 +253,8 @@ async function run() {
     const wikiManifest = JSON.parse(fs.readFileSync(
       path.join(__dirname, '..', 'ml_workspaces', wiki.workspace_id, 'manifest.json'), 'utf8'));
     assert.strictEqual(wikiManifest.config, 'wikitext-2-raw-v1');
+    assert.strictEqual(wikiManifest.ingestion.mode, 'streaming');
+    assert.strictEqual(wikiManifest.ingestion.rows_read, wikiManifest.row_count);
     ok('live wikitext load (config=wikitext-2-raw-v1, split=train, 36718 rows)');
     try { fs.rmSync(path.join(__dirname, '..', 'ml_workspaces', wiki.workspace_id), { recursive: true, force: true }); } catch (_) {}
 

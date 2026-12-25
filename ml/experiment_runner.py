@@ -15,6 +15,7 @@ import importlib
 import json
 import os
 import platform
+import shutil
 import sys
 import time
 import traceback
@@ -57,6 +58,12 @@ def _progress(job, message, **kw):
     _emit(out)
 
 
+def _hf_progress(stage, **kw):
+    out = {'type': 'progress', 'stage': stage}
+    out.update(kw)
+    _emit(out)
+
+
 def _fail(message, code='ingest_error', diagnostics=None):
     out = {'type': 'error', 'error': message, 'code': code}
     if diagnostics:
@@ -72,6 +79,10 @@ def _classify_ingest_error(e):
 
     No tracebacks here — those stay in server logs. Messages are safe for UI.
     """
+    # dataset_manager raises hf_-prefixed codes for explicit ingest policy
+    # decisions (streaming unsupported/budget refusal); preserve them.
+    if isinstance(getattr(e, 'code', None), str) and e.code.startswith('hf_'):
+        return (e.code, str(e))
     name = type(e).__name__
     low = ('%s: %s' % (name, e)).lower()
     if isinstance(e, ModuleNotFoundError) or 'no module named' in low:
@@ -200,14 +211,24 @@ def cmd_dataset_ingest(args):
 
 def cmd_dataset_ingest_hf(args):
     _ensure_deps()
+    base = args.workspace_base
+    ws_dir = os.path.join(base, 'ml_workspaces', args.ws)
     try:
         from ml import dataset_manager as _dm
         cfg = args.config.strip() if isinstance(args.config, str) and args.config.strip() else None
-        df, info = _dm.load_frame_from_hf(args.dataset_id, args.split or None,
-                                          int(args.max_rows), config=cfg)
+        max_rows = int(args.max_rows)
+
+        def progress(stage, **kw):
+            _hf_progress(stage, **kw)
+
+        _hf_progress('resolving_split' if not args.split else 'loading_split',
+                     dataset_id=args.dataset_id, split=args.split or None, config=cfg)
+        df, info = _dm.load_frame_from_hf(args.dataset_id, args.split or None, max_rows,
+                                          config=cfg, progress=progress)
+        _hf_progress('prepared', rows=int(len(df)), columns=int(df.shape[1]),
+                     truncated=bool(info.get('truncated')))
         if df.shape[1] > 500:
             raise ValueError('Too many columns (%d).' % df.shape[1])
-        base = args.workspace_base
         manifest = {
             'workspace_id': args.ws,
             'source_type': 'huggingface',
@@ -224,16 +245,32 @@ def cmd_dataset_ingest_hf(args):
             'column_metadata': _dm.column_metadata(df),
             'transformation_reference': None,
             'dataset_version_or_hash': None,
+            'requested_max_rows': max_rows,
+            'ingestion': {
+                'mode': info.get('mode'),
+                'fallback': info.get('fallback'),
+                'rows_read': int(len(df)),
+                'max_rows': max_rows,
+                'source_kind': info.get('source_kind'),
+                'size_check': info.get('size_check'),
+            },
         }
+        _hf_progress('saving_workspace', rows=int(len(df)))
         manifest = _dm.save_workspace(base, args.ws, df, manifest)
         manifest['dataset_version_or_hash'] = manifest.get('sha256')
         with open(os.path.join(base, 'ml_workspaces', args.ws, 'manifest.json'), 'w') as f:
             json.dump(manifest, f, indent=2)
+        _hf_progress('profiling', rows=int(len(df)))
         profile = _dm.profile_dataframe(df)
         with open(os.path.join(base, 'ml_workspaces', args.ws, 'profile.json'), 'w') as f:
             json.dump(profile, f, indent=2, default=str)
+        _hf_progress('done', rows=int(len(df)), truncated=bool(info.get('truncated')))
         _emit({'type': 'result', 'manifest': manifest, 'profile': profile})
     except Exception as e:
+        _hf_progress('failed', error_type=type(e).__name__)
+        # Clean up any partial workspace: the backend allocates a fresh id per
+        # ingest, so a failed run must not leave data.csv/manifest.json behind.
+        shutil.rmtree(ws_dir, ignore_errors=True)
         code, message = _classify_ingest_error(e)
         _fail(message, code, _diagnostics_for(e, args.workspace_base, args.ws))
 

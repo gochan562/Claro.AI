@@ -120,6 +120,10 @@ function _mlStatusFor(code) {
       return 429;
     case 'hf_dependency_error': case 'hf_conversion_error':
       return 500;
+    case 'hf_timeout':
+      return 504;
+    case 'hf_streaming_unsupported':
+      return 400;
     case 'missing_artifact':
       return 404;
     default:
@@ -729,6 +733,37 @@ async function ingestHf({ dataset_id, split, config }) {
   }
 }
 
+// Configurable ingestion safety-net timeout. Streaming bounds the amount of
+// data read; this only caps pathological hangs/network stalls. The default is
+// deliberately modest and overridable via HF_INGEST_TIMEOUT_MS.
+function _hfIngestTimeoutMs() {
+  const raw = parseInt(process.env.HF_INGEST_TIMEOUT_MS || '', 10);
+  return Number.isFinite(raw) && raw >= 1000 ? raw : 600000;
+}
+
+function _removeWorkspace(ws_id) {
+  if (!/^[A-Za-z0-9_]+$/.test(String(ws_id || ''))) return;
+  try {
+    fs.rmSync(path.join(__dirname, 'ml_workspaces', ws_id), { recursive: true, force: true });
+  } catch (_) {}
+}
+
+// The runner emits stage progress as {"type":"progress","stage":...} JSON lines
+// on stdout. Log them server-side; the final result line is still what the
+// caller parses.
+function _logHfProgress(stdout) {
+  for (const line of String(stdout || '').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let msg;
+    try { msg = JSON.parse(trimmed); } catch (_) { continue; }
+    if (msg && msg.type === 'progress') {
+      const detail = msg.detail ? ` — ${msg.detail}` : '';
+      console.error(`[ML-HF] ${msg.stage || 'progress'}${detail}`);
+    }
+  }
+}
+
 async function _ingestHfInner({ dataset_id, split, config }) {
   const ws_id = _genWsId();
   const args = ['ml/experiment_runner.py', 'dataset-ingest-hf',
@@ -736,22 +771,42 @@ async function _ingestHfInner({ dataset_id, split, config }) {
       '--dataset-id', dataset_id, '--split', split || '',
       '--max-rows', String(ML_MAX_DATASET_ROWS)];
   if (config) args.push('--config', config);
+  const timeoutMs = _hfIngestTimeoutMs();
   // Concise operational log (no secrets: ids/configs/splits only).
-  console.error(`[ML-HF] ingest start dataset=${dataset_id} config=${config || '(auto)'} split=${split || '(auto)'}`);
-  const run = await _runPython(args,
-    { timeoutMs: 300000, maxBuffer: 32 * 1024 * 1024 });
-  console.error(`[ML-HF] python exit=${run.code} stdout-json=${_lastJsonLine(run.stdout) ? _lastJsonLine(run.stdout).type : 'none'}`);
+  console.error(`[ML-HF] ingest start dataset=${dataset_id} config=${config || '(auto)'} split=${split || '(auto)'} timeoutMs=${timeoutMs}`);
+  let run = null;
   try {
+    run = await _runPython(args,
+      { timeoutMs, maxBuffer: 32 * 1024 * 1024 });
+    _logHfProgress(run.stdout);
+    if (run.timedOut) {
+      const err = _err(
+        `Hugging Face ingestion timed out after ${timeoutMs} ms for ${dataset_id}. ` +
+        'Streaming should bound the download; check HF_INGEST_TIMEOUT_MS or the dataset source.',
+        'hf_timeout', 504);
+      err.diagnostics = _publicDiagnostics({
+        error_type: 'SubprocessTimeout',
+        error_message: `Hugging Face ingestion timed out after ${timeoutMs} ms`,
+        root_cause_type: 'timeout',
+        root_cause_message: 'subprocess timed out',
+        failing_operation: 'dataset-ingest-hf',
+        paths: [path.join(__dirname, 'ml_workspaces', ws_id)],
+        disk: _localDiskDiagnostics([path.join(__dirname, 'ml_workspaces', ws_id)]),
+      });
+      throw err;
+    }
+    console.error(`[ML-HF] python exit=${run.code} stdout-json=${_lastJsonLine(run.stdout) ? _lastJsonLine(run.stdout).type : 'none'}`);
     const payload = _throwPythonResult(run, { prefix: 'Hugging Face dataset load failed' });
-    console.error(`[ML-HF] ingest ok rows=${payload.manifest && payload.manifest.row_count}`);
+    const mode = payload.manifest && payload.manifest.ingestion
+      ? payload.manifest.ingestion.mode : '?';
+    console.error(`[ML-HF] ingest ok rows=${payload.manifest && payload.manifest.row_count} mode=${mode}`);
     return { workspace_id: ws_id, manifest: payload.manifest, profile: payload.profile };
   } catch (err) {
-    // Server-side diagnostics (the server's logger): the Python stderr
-    // traceback tail and the sanitized diagnostics object. Nothing here is
-    // sent to the browser except err.diagnostics (allowlist-sanitized in
-    // _throwPythonResult).
-    console.error(`[ML-HF] ingest FAILED dataset=${dataset_id} config=${config || '(auto)'} split=${split || '(auto)'} exit=${run.code} signal=${run.signal} timedOut=${run.timedOut}`);
-    const stderrTail = String(run.stderr || '').trim().split('\n').slice(-25).join('\n');
+    // Remove the per-ingest workspace on any failure (including timeout/kill)
+    // so partial data.csv/manifest.json cannot accumulate.
+    _removeWorkspace(ws_id);
+    console.error(`[ML-HF] ingest FAILED dataset=${dataset_id} config=${config || '(auto)'} split=${split || '(auto)'} exit=${run ? run.code : 'n/a'} signal=${run ? run.signal : 'n/a'} timedOut=${!!(run && run.timedOut)}`);
+    const stderrTail = String((run && run.stderr) || '').trim().split('\n').slice(-25).join('\n');
     if (stderrTail) console.error(`[ML-HF] python stderr (tail):\n${stderrTail}`);
     if (err.diagnostics) console.error(`[ML-DIAG] ${JSON.stringify(err.diagnostics)}`);
     throw err;

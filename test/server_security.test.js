@@ -321,7 +321,7 @@ async function main() {
     await def.exited;
   }
 
-  // Explicit loopback HOST is accepted.
+// Explicit loopback HOST is accepted.
   const exp = spawnServer({ ...baseEnv, PORT: '0', HOST: '127.0.0.1' });
   try {
     const expPort = await exp.listening;
@@ -333,11 +333,90 @@ async function main() {
     await exp.exited;
   }
 
+  // ── Origin / reverse-proxy policy (real server processes) ────────────
+  async function withConfiguredServer(env, fn) {
+    const s = spawnServer({ ...baseEnv, PORT: '0', ...env });
+    try {
+      const port = await s.listening;
+      await fn(port);
+    } finally {
+      s.child.kill('SIGTERM');
+      await s.exited;
+    }
+  }
+
+  // Explicitly configured HTTPS origin is allowed; a mismatched origin is 403;
+  // a same-origin request (Host-based) still passes.
+  await withConfiguredServer({ FRONTEND_ORIGIN: 'https://app.example.com' }, async (port) => {
+    let r = await request(port, {
+      path: '/api/gpu-config',
+      headers: { Origin: 'https://app.example.com', 'Sec-Fetch-Site': 'same-origin' },
+    });
+    assert.strictEqual(r.status, 200, 'configured HTTPS origin must be allowed');
+
+    r = await request(port, {
+      path: '/api/gpu-config',
+      headers: { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'same-origin' },
+    });
+    assert.strictEqual(r.status, 403, 'mismatched origin must be 403');
+    assert.strictEqual(JSON.parse(r.body).code, 'origin_not_allowed');
+
+    const same = `http://127.0.0.1:${port}`;
+    r = await request(port, {
+      path: '/api/gpu-config',
+      headers: { Origin: same, 'Sec-Fetch-Site': 'same-origin' },
+    });
+    assert.strictEqual(r.status, 200, 'same-origin request must be allowed');
+    console.log('✓ 12. configured HTTPS origin allowed; mismatched 403; same-origin allowed');
+  });
+
+  // Behind a trusted proxy, X-Forwarded-Proto/Host establish the public HTTPS
+  // origin for the same-origin check (TRUST_PROXY=1, explicit).
+  await withConfiguredServer(
+    { FRONTEND_ORIGIN: 'http://localhost:5000', TRUST_PROXY: '1' },
+    async (port) => {
+      const r = await request(port, {
+        path: '/api/gpu-config',
+        headers: {
+          Host: 'internal:8080',
+          'X-Forwarded-Host': 'app.example.com',
+          'X-Forwarded-Proto': 'https',
+          Origin: 'https://app.example.com',
+          'Sec-Fetch-Site': 'same-origin',
+        },
+      });
+      assert.strictEqual(r.status, 200, 'trusted proxy HTTPS origin must be allowed');
+      console.log('✓ 13. reverse-proxy HTTPS origin allowed under TRUST_PROXY=1');
+    });
+
+  // Without trusted proxy config, forwarded headers alone must NOT bypass the
+  // allowlist (no unrestricted proxy trust).
+  await withConfiguredServer({ FRONTEND_ORIGIN: 'http://localhost:5000' }, async (port) => {
+    const r = await request(port, {
+      path: '/api/gpu-config',
+      headers: {
+        Host: 'internal:8080',
+        'X-Forwarded-Host': 'app.example.com',
+        'X-Forwarded-Proto': 'https',
+        Origin: 'https://app.example.com',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    });
+    assert.strictEqual(r.status, 403, 'untrusted forwarded headers must not bypass origin policy');
+    console.log('✓ 14. untrusted forwarded headers do not bypass origin policy');
+  });
+
+  // Blanket proxy trust is refused at startup.
+  const badProxy = await spawnRefused({ ...baseEnv, PORT: '0', TRUST_PROXY: 'true' });
+  assert.notStrictEqual(badProxy.code, 0, 'TRUST_PROXY=true must be refused');
+  assert.ok(/TRUST_PROXY/.test(badProxy.output), 'refusal should name TRUST_PROXY');
+  console.log('✓ 15. TRUST_PROXY=true/unrestricted refused at startup');
+
   // Non-loopback HOST is refused: no auth boundary exists.
   const bad = await spawnRefused({ ...baseEnv, PORT: '0', HOST: '0.0.0.0' });
   assert.notStrictEqual(bad.code, 0, 'non-loopback HOST must exit non-zero');
   assert.ok(/non-loopback/i.test(bad.output), `refusal message expected, got: ${bad.output}`);
-  console.log('✓ 12. non-loopback HOST refused without an auth boundary');
+  console.log('✓ 16. non-loopback HOST refused without an auth boundary');
 
   console.log('\nAll server exposure / CSRF regression tests passed.');
 }

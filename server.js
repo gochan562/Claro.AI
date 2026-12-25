@@ -90,38 +90,84 @@ function byokAllowedEndpointOrigins() {
     .map((s) => s.replace(/\/+$/, ''));
 }
 
-// ── CORS allow-list ────────────────────────────────────────────────────
-const allowedOrigins = (process.env.FRONTEND_ORIGIN || 'http://localhost:5000')
-  .split(',').map(s=>s.trim()).filter(Boolean);
+// ── CORS / browser-origin policy ───────────────────────────────────────
+// Origins are normalized (trailing slash, lowercase) and matched exactly.
+// Wildcards and arbitrary localhost ports are intentionally NOT allowed: the
+// /api CSRF guard below uses the same allowlist so browser authorization
+// cannot drift from CORS.
+function _normalizeOrigin(value) {
+  return String(value || '').trim().replace(/\/+$/, '').toLowerCase();
+}
+
+const _rawAllowedOrigins = (process.env.FRONTEND_ORIGIN || 'http://localhost:5000')
+  .split(',').map((s) => s.trim()).filter(Boolean);
+if (_rawAllowedOrigins.some((s) => s === '*')) {
+  console.warn('[security] FRONTEND_ORIGIN contains "*"; wildcard origins are disabled. ' +
+    'List explicit origins instead.');
+}
+const allowedOrigins = _rawAllowedOrigins
+  .map(_normalizeOrigin)
+  .filter((o) => o && o !== '*');
+
+// Reverse-proxy trust is OFF by default. Enable only when running behind a
+// trusted proxy, and only with an explicit hop count / "loopback" / CIDR list.
+// Blanket values ("true", "unrestricted", ...) are rejected so a
+// misconfiguration cannot make the app trust every peer's forwarded headers.
+const _rawTrustProxy = (process.env.TRUST_PROXY || '').trim();
+const trustProxyEnabled = _rawTrustProxy !== '' && !/^(false|0|no)$/i.test(_rawTrustProxy);
+if (trustProxyEnabled) {
+  if (/^(true|yes|on|unrestricted|internet|all)$/i.test(_rawTrustProxy)) {
+    throw new Error('TRUST_PROXY must be an explicit hop count, "loopback", or a CIDR ' +
+      'list; "true/unrestricted" is not allowed.');
+  }
+  let trustValue;
+  if (/^\d+$/.test(_rawTrustProxy)) {
+    trustValue = Number(_rawTrustProxy); // single hop count (number, not string)
+  } else if (_rawTrustProxy.includes(',')) {
+    const parts = _rawTrustProxy.split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.some((p) => /^\d+$/.test(p))) {
+      throw new Error('TRUST_PROXY hop counts must be a single number; use comma-separated CIDRs/loopback for lists.');
+    }
+    trustValue = parts;
+  } else {
+    trustValue = _rawTrustProxy; // "loopback", a CIDR, etc.
+  }
+  app.set('trust proxy', trustValue);
+}
+
+// Origin of the request as the browser sees it, honoring the explicitly
+// trusted proxy's X-Forwarded-Proto/Host (never untrusted headers).
+function _requestSelfOrigin(req) {
+  const proto = String(req.protocol || 'http').toLowerCase();
+  const hostHeader = String(req.headers.host || '').trim().toLowerCase();
+  const forwardedHost = trustProxyEnabled
+    ? String(req.headers['x-forwarded-host'] || '').split(',')[0].trim().toLowerCase()
+    : '';
+  const host = forwardedHost || hostHeader;
+  return host ? `${proto}://${host}` : '';
+}
+
+function isAllowedRequestOrigin(req, origin) {
+  const value = _normalizeOrigin(origin);
+  if (!value || value === 'null') return false;
+  const selfOrigin = _requestSelfOrigin(req);
+  if (selfOrigin && value === selfOrigin) return true;
+  return allowedOrigins.includes(value);
+}
+
 app.use(cors({
-  origin: function(origin, cb){
-    // allow non-browser requests (no origin) and allow-listed origins
+  origin: function(origin, cb) {
+    // Non-browser clients (no Origin) and explicitly allowed origins only.
     if (!origin) return cb(null, true);
-    if (allowedOrigins.includes(origin) || allowedOrigins.includes('*')) return cb(null, true);
-    // For development, allow localhost any port
-    if (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) return cb(null, true);
-    return cb(null, false); // reject cleanly — no thrown Error, no 500
+    cb(null, allowedOrigins.includes(_normalizeOrigin(origin)));
   },
   credentials: true
 }));
 
-// ── Browser origin / CSRF guard ────────────────────────────────────────
-// Browsers attach Origin on cross-origin state-changing requests and
-// Sec-Fetch-Site on every request. Local CLI clients (curl, Node fetch) send
-// neither and stay allowed. Same-origin browser requests pass; cross-site and
-// same-site (cross-origin) browser requests are rejected on every /api route.
-function isAllowedRequestOrigin(req, origin) {
-  const value = String(origin || '').trim().toLowerCase();
-  if (!value || value === 'null') return false;
-  const host = String(req.headers.host || '').trim().toLowerCase();
-  const selfOrigin = `${String(req.protocol || 'http').toLowerCase()}://${host}`;
-  if (host && value === selfOrigin) return true;
-  return allowedOrigins.some((allowed) => {
-    if (!allowed || allowed === '*') return false;
-    return allowed.toLowerCase() === value;
-  });
-}
-
+// ── Browser origin / CSRF guard (same allowlist as CORS) ────────────────
+// Reject cross-site Sec-Fetch-Site and any Origin that is not same-origin or
+// explicitly allowed. Runs on every /api route before handlers. Local CLI
+// clients send neither Origin nor Sec-Fetch-Site and stay allowed.
 app.use('/api', (req, res, next) => {
   const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
   if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {

@@ -614,9 +614,29 @@ def cmd_run(args):
         num_cols = [c for c in feats if _dm._kind_of(X_train[c]) == 'numeric']
         cat_cols = [c for c in feats if _dm._kind_of(X_train[c]) in ('categorical', 'boolean')]
         emit('preprocessing: fit on train only')
-        pre, pre_spec = pp.build_preprocessor(cfg.get('preprocessing') or {}, num_cols, cat_cols)
-
+        pre_cfg = cfg.get('preprocessing') or {}
+        # Raw check first: a stale target in preprocessing is a leak even if
+        # the target is not also listed as a feature.
+        pp.validate_preprocessing_target_config(target, pre_cfg)
+        pre_spec = pp.validate_preprocessing_config(pre_cfg, num_cols, cat_cols)
+        # The target is only y; reject stale configs that feed it back in.
+        pp.validate_preprocessing_target(target, pre_spec)
         family = cfg['model']['family']
+        # Sparse encoding is opt-in and only used when the selected estimator
+        # supports it; otherwise fall back to dense (and the dense safety
+        # limits below still apply).
+        _probe_est, _ = mm.build_estimator(family, (cfg['model'] or {}).get('params'), seed)
+        sparse_requested = bool(pre_spec['categorical'].get('sparse_output'))
+        sparse_effective = bool(sparse_requested and mm.supports_sparse(_probe_est))
+        if sparse_requested and not sparse_effective:
+            emit('preprocessing: sparse requested but %s does not support sparse; using dense' % family)
+        safety = pp.check_cardinality_safety(
+            X_train, pre_spec['categorical_columns'], pre_spec,
+            thresholds=cfg.get('cardinality_safety'),
+            numeric_columns=num_cols, sparse_effective=sparse_effective)
+        pre, pre_spec = pp.build_preprocessor(pre_cfg, num_cols, cat_cols,
+                                             sparse_output=sparse_effective)
+
         emit('train: %s' % family)
         base_est, used_params = mm.build_estimator(family, (cfg['model'] or {}).get('params'), seed)
 
@@ -704,6 +724,13 @@ def cmd_run(args):
                       'counts': {k: int(len(v)) for k, v in idx.items()}},
             'preprocessing': pre_spec,
             'preprocessing_summary': pp.summarize_preprocessor(pre_spec),
+            'preprocessing_safety': {
+                'checked': int(safety.get('checked', 0)),
+                'estimated_dense_bytes': safety.get('estimated_dense_bytes'),
+                'estimated_dense_width': safety.get('estimated_dense_width'),
+                'sparse_effective': bool(safety.get('sparse_effective')),
+                'columns': safety.get('columns', []),
+            },
             'model_family': family, 'model_params': used_params,
             'seed': seed,
             'cv': cv_result, 'search': search_result, 'children': children,
@@ -716,9 +743,22 @@ def cmd_run(args):
         }
         se.write_json(os.path.join(workdir, 'experiment.json'), record)
         _emit({'type': 'result', 'status': 'finished', 'record': record})
-    except Exception:
-        _emit({'type': 'result', 'status': 'failed',
-               'error': traceback.format_exc(limit=8)[-2000:]})
+    except Exception as e:
+        code = getattr(e, 'code', None)
+        details = getattr(e, 'details', None)
+        if code:
+            # Structured validation/safety error: keep the clear message and
+            # machine-readable code/details; no traceback in the browser payload.
+            _emit({'type': 'result', 'status': 'failed', 'code': code,
+                   'error': str(e), 'details': details})
+        else:
+            # Unexpected failure: log the full traceback server-side and return
+            # a concise, browser-safe summary (no unrestricted traceback).
+            traceback.print_exc()
+            lines = [ln for ln in str(e).strip().splitlines() if ln.strip()]
+            msg = (lines[-1] if lines else e.__class__.__name__)[:500]
+            _emit({'type': 'result', 'status': 'failed', 'code': 'process_error',
+                   'error': msg})
         sys.exit(1)
 
 

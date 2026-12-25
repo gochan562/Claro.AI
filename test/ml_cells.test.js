@@ -243,6 +243,192 @@ async function main() {
     assert(!html.includes('F1'), 'no F1 rows for regression');
   });
 
+  // ── 12. Preprocess UI/save exclude the target column ──
+  await test('12. preprocess body excludes target from selection/log/summary', () => {
+    const { w } = makeWindow();
+    newNotebook(w);
+    w.addCell('dataset');
+    w.addCell('preprocess');
+    const nb = w.getActiveNotebook();
+    const ds = nb.cells.find((c) => c.ml && c.ml.kind === 'dataset');
+    const pre = nb.cells.find((c) => c.ml && c.ml.kind === 'preprocess');
+    ds.ml.workspace_id = 'mlw_test000001';
+    ds.ml.target_column = 'target';
+    ds.ml.profile = {
+      columns: ['age', 'city', 'target'],
+      numeric_columns: ['age', 'target'],
+      categorical_columns: ['city', 'target'],
+    };
+    pre.ml.dataset_cell_id = ds.id;
+    // Simulate a stale saved selection that still contains the target.
+    pre.ml.numeric_columns = ['age', 'target'];
+    pre.ml.categorical_columns = ['city', 'target'];
+    pre.ml.numeric.log_columns = ['age', 'target'];
+
+    const html = w.mlPreprocessBody(pre);
+    const values = [...html.matchAll(/data-ml-coll="(?:num|cat|log)" value="([^"]*)"/g)]
+      .map((m) => m[1]);
+    assert(!values.includes('target'), 'target leaked into preprocessing checklist');
+    assert(values.includes('age') && values.includes('city'), 'other features missing');
+    const summary = (html.match(/<div class="ml-summary">([\s\S]*?)<\/div>/) || [''])[1];
+    assert(summary && !summary.includes('target'), 'summary still lists target as a feature');
+    assert(html.includes('Target <strong>target</strong>'), 'target exclusion note missing');
+  });
+
+  await test('13. saving preprocessing filters a stale target selection', () => {
+    const { w } = makeWindow();
+    newNotebook(w);
+    w.addCell('dataset');
+    w.addCell('preprocess');
+    const nb = w.getActiveNotebook();
+    const ds = nb.cells.find((c) => c.ml && c.ml.kind === 'dataset');
+    const pre = nb.cells.find((c) => c.ml && c.ml.kind === 'preprocess');
+    ds.ml.target_column = 'target';
+    ds.ml.profile = {
+      columns: ['age', 'city', 'target'],
+      numeric_columns: ['age', 'target'],
+      categorical_columns: ['city', 'target'],
+    };
+    pre.ml.dataset_cell_id = ds.id;
+    const host = w.document.getElementById(`cell-${pre.id}`);
+    assert(host, 'preprocess cell DOM exists');
+    host.innerHTML = `
+      <label><input type="checkbox" data-ml-coll="num" value="age" checked> age</label>
+      <label><input type="checkbox" data-ml-coll="num" value="target" checked> target</label>
+      <label><input type="checkbox" data-ml-coll="cat" value="city" checked> city</label>
+      <label><input type="checkbox" data-ml-coll="cat" value="target" checked> target</label>
+      <label><input type="checkbox" data-ml-coll="log" value="age" checked> log(age)</label>
+      <label><input type="checkbox" data-ml-coll="log" value="target" checked> log(target)</label>
+      <select data-ml-field="dataset_cell_id"><option value="${ds.id}" selected>${ds.id}</option></select>
+      <select data-ml-field="num_impute"><option value="median">median</option></select>
+      <select data-ml-field="num_scaler"><option value="standard">standard</option></select>
+      <select data-ml-field="cat_impute"><option value="most_frequent">most_frequent</option></select>
+      <select data-ml-field="cat_encoder"><option value="onehot">onehot</option></select>`;
+    w.mlSavePreprocessConfig(pre.id);
+    const current = w.getActiveNotebook().cells.find((c) => c.ml && c.ml.kind === 'preprocess');
+    assert.deepStrictEqual(Array.from(current.ml.numeric_columns), ['age']);
+    assert.deepStrictEqual(Array.from(current.ml.categorical_columns), ['city']);
+    assert.deepStrictEqual(Array.from(current.ml.numeric.log_columns), ['age']);
+  });
+
+  // ── 14. Polling: long-running experiment does not fail; resume completes ──
+  await test('14. polling past the window does not mark failed and resume completes', async () => {
+    const { w } = makeWindow();
+    newNotebook(w);
+    w.addCell('predictor');
+    const nb = w.getActiveNotebook();
+    const pc = nb.cells.find((c) => c.ml && c.ml.kind === 'predictor');
+    pc.ml.status = 'working';
+    pc.ml.experiment_id = 'exp_long';
+    pc.ml.max_runtime_ms = 6 * 60 * 1000 + 60 * 1000; // > 6 min backend window
+    let virtual = 0;
+    let calls = 0;
+    const api = async () => { calls++; return { status: 'running', last_progress: `step ${calls}` }; };
+    await w.mlPollExperiment(pc.id, 'exp_long', {
+      api, intervalMs: 60000, maxRuntimeMs: pc.ml.max_runtime_ms,
+      now: () => virtual, sleep: async (ms) => { virtual += ms; },
+    });
+    assert.notStrictEqual(pc.ml.status, 'error', 'long polling must not mark failed');
+    assert.strictEqual(pc.ml.poll_resumable, true);
+    assert(pc.ml.error.includes('Still running'), 'resumable message missing');
+    assert(pc.ml.error.includes('step '), 'last progress missing from message');
+
+    let n = 0;
+    const api2 = async () => {
+      n++;
+      if (n < 3) return { status: 'running', last_progress: 'near done' };
+      return { status: 'finished', metrics: { test: { accuracy: 0.9 } } };
+    };
+    await w.mlResumePolling(pc.id, {
+      api: api2, intervalMs: 1000, maxRuntimeMs: pc.ml.max_runtime_ms,
+      now: () => virtual, sleep: async (ms) => { virtual += ms; },
+    });
+    assert.strictEqual(pc.ml.status, 'ready', 'resume should reach finished');
+    assert.deepStrictEqual(pc.ml.last_metrics, { test: { accuracy: 0.9 } });
+    assert.strictEqual(pc.ml.poll_resumable, false);
+  });
+
+  await test('15. polling network errors do not change backend status', async () => {
+    const { w } = makeWindow();
+    newNotebook(w);
+    w.addCell('predictor');
+    const nb = w.getActiveNotebook();
+    const pc = nb.cells.find((c) => c.ml && c.ml.kind === 'predictor');
+    pc.ml.status = 'working';
+    pc.ml.experiment_id = 'exp_net';
+    pc.ml.max_runtime_ms = 1000 * 1000;
+    let virtual = 0;
+    const api = async () => { throw new Error('network down'); };
+    await w.mlPollExperiment(pc.id, 'exp_net', {
+      api, intervalMs: 100, maxBackoffMs: 1000, maxRuntimeMs: pc.ml.max_runtime_ms,
+      now: () => virtual, sleep: async (ms) => { virtual += ms; },
+    });
+    assert.notStrictEqual(pc.ml.status, 'error', 'network error must not mark experiment failed');
+    assert.strictEqual(pc.ml.poll_resumable, true);
+    assert(pc.ml.error.includes('status is unchanged'), 'should report status unchanged');
+  });
+
+  await test('16. successful experiment completes normally', async () => {
+    const { w } = makeWindow();
+    newNotebook(w);
+    w.addCell('predictor');
+    const nb = w.getActiveNotebook();
+    const pc = nb.cells.find((c) => c.ml && c.ml.kind === 'predictor');
+    pc.ml.status = 'working';
+    pc.ml.experiment_id = 'exp_ok';
+    pc.ml.max_runtime_ms = 60000;
+    let n = 0;
+    const api = async () => {
+      n++;
+      if (n < 3) return { status: 'running', last_progress: 'step' };
+      return { status: 'finished', metrics: { test: { accuracy: 0.87 } } };
+    };
+    await w.mlPollExperiment(pc.id, 'exp_ok', {
+      api, intervalMs: 100, maxRuntimeMs: 60000, now: () => 0, sleep: async () => {},
+    });
+    assert.strictEqual(pc.ml.status, 'ready');
+    assert.deepStrictEqual(pc.ml.last_metrics, { test: { accuracy: 0.87 } });
+    assert.strictEqual(pc.ml.error, '');
+  });
+
+  await test('17. changing the dataset target invalidates stale preprocess selections', () => {
+    const { w } = makeWindow();
+    newNotebook(w);
+    w.addCell('dataset');
+    w.addCell('preprocess');
+    const nb = w.getActiveNotebook();
+    const ds = nb.cells.find((c) => c.ml && c.ml.kind === 'dataset');
+    const pre = nb.cells.find((c) => c.ml && c.ml.kind === 'preprocess');
+    ds.ml.workspace_id = 'mlw_test000002';
+    ds.ml.target_column = 'old_target';
+    ds.ml.profile = {
+      columns: ['old_target', 'new_target', 'x', 'y'],
+      numeric_columns: ['old_target', 'new_target', 'x', 'y'],
+      categorical_columns: [],
+    };
+    pre.ml.dataset_cell_id = ds.id;
+    pre.ml.numeric_columns = ['old_target', 'new_target', 'x'];
+    pre.ml.categorical_columns = [];
+    pre.ml.numeric.log_columns = ['old_target'];
+
+    // Simulate the dataset target selector being changed to new_target.
+    const host = w.document.getElementById(`cell-${ds.id}`);
+    assert(host, 'dataset cell DOM exists');
+    host.innerHTML = `
+      <select data-ml-field="target_column">
+        <option value="old_target">old_target</option>
+        <option value="new_target" selected>new_target</option>
+      </select>`;
+    w.mlSaveDatasetConfig(ds.id);
+
+    const current = w.getActiveNotebook().cells.find((c) => c.ml && c.ml.kind === 'preprocess');
+    assert(!Array.from(current.ml.numeric_columns).includes('old_target'), 'old target still a feature');
+    assert(!Array.from(current.ml.numeric_columns).includes('new_target'), 'new target still a feature');
+    assert(Array.from(current.ml.numeric_columns).includes('x'), 'legitimate feature removed');
+    assert(!Array.from(current.ml.numeric.log_columns).includes('old_target'), 'old target still logged');
+    assert(!Array.from(current.ml.numeric.log_columns).includes('new_target'), 'new target logged');
+  });
+
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);
   if (failed) process.exit(1);
 }

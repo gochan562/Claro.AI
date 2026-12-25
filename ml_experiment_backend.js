@@ -26,6 +26,7 @@ const ML_MAX_DATASET_BYTES = parseInt(process.env.ML_MAX_DATASET_BYTES || String
 const ML_MAX_DATASET_ROWS = parseInt(process.env.ML_MAX_DATASET_ROWS || '50000', 10);
 const ML_MAX_FEATURES = parseInt(process.env.ML_MAX_FEATURES || '200', 10);
 const ML_MAX_TRAIN_TIME_SEC = parseInt(process.env.ML_MAX_TRAIN_TIME_SEC || '600', 10);
+const ML_TRAIN_TIMEOUT_GRACE_SEC = parseInt(process.env.ML_TRAIN_TIMEOUT_GRACE_SEC || '60', 10);
 const ML_MAX_CV_FOLDS = parseInt(process.env.ML_MAX_CV_FOLDS || '10', 10);
 const ML_MAX_SEARCH_TRIALS = parseInt(process.env.ML_MAX_SEARCH_TRIALS || '30', 10);
 const ML_MAX_PREDICT_ROWS = parseInt(process.env.ML_MAX_PREDICT_ROWS || '5000', 10);
@@ -639,6 +640,11 @@ function validateExperimentConfig(body) {
   const task = String(body.task || 'classification');
   if (!TASKS.includes(task)) throw _err(`task must be classification or regression.`, 'bad_request', 400);
   const target_column = _nonEmptyString(body.target_column || body.targetColumn, 'target_column').slice(0, 200);
+  const cardinality_safety = body.cardinality_safety;
+  if (cardinality_safety !== undefined && cardinality_safety !== null &&
+      (typeof cardinality_safety !== 'object' || Array.isArray(cardinality_safety))) {
+    throw _err('cardinality_safety must be an object.', 'bad_request', 400);
+  }
   const feature_columns = body.feature_columns || body.featureColumns || null;
   if (feature_columns !== null) {
     if (!Array.isArray(feature_columns) || !feature_columns.length) {
@@ -658,6 +664,7 @@ function validateExperimentConfig(body) {
     seed: _optInt(body.seed, 'seed', 0, 2 ** 31 - 1, 42),
     cv: validateCvConfig(body.cv),
     search: validateSearchConfig(body.search),
+    cardinality_safety: cardinality_safety || null,
     name: body.name ? String(body.name).slice(0, 120) : '',
     notes: body.notes ? String(body.notes).slice(0, 2000) : '',
   };
@@ -973,6 +980,76 @@ function _updateRecord(exp_id, patch) {
   return rec;
 }
 
+function _experimentTimeoutMs() {
+  return (ML_MAX_TRAIN_TIME_SEC + Math.max(0, ML_TRAIN_TIMEOUT_GRACE_SEC)) * 1000;
+}
+
+// Last non-empty stderr line, collapsed/truncated: a sanitized summary for the
+// experiment record. Full tracebacks stay server-side; no env/secrets here.
+function _sanitizeStderrSummary(stderr, max = 500) {
+  const lines = String(stderr || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return '';
+  const last = lines[lines.length - 1] || '';
+  return last.replace(/\s+/g, ' ').slice(-max);
+}
+
+// Classify a non-successful child-process exit. A signal/null code is never
+// reported as OOM without stderr evidence; OOM is listed as a possible cause.
+function _classifyProcessFailure({ code, signal, timedOut, result, stderr }) {
+  const telemetry = {
+    exit_code: code ?? null,
+    termination_signal: signal || null,
+    timed_out: !!timedOut,
+    stderr_summary: _sanitizeStderrSummary(stderr),
+  };
+  if (result && result.type === 'result' && result.status === 'failed') {
+    return {
+      failure_kind: result.code ? 'structured_error' : 'python_error',
+      error: String(result.error || 'Experiment failed.'),
+      error_code: result.code || null,
+      error_details: result.details || null,
+      possible_causes: null,
+      ...telemetry,
+    };
+  }
+  if (timedOut) {
+    return {
+      failure_kind: 'timeout',
+      error: `Training exceeded the ${ML_MAX_TRAIN_TIME_SEC}s limit.`,
+      possible_causes: ['backend-enforced timeout'],
+      ...telemetry,
+    };
+  }
+  if (signal) {
+    const oomEvidence = /MemoryError|Cannot allocate memory|out of memory|std::bad_alloc|\bOOM\b/i.test(String(stderr || ''));
+    return {
+      failure_kind: oomEvidence ? 'memory_error' : 'signal',
+      error: oomEvidence
+        ? `Python process terminated by ${signal} with an out-of-memory indication in stderr.`
+        : `Python process terminated by ${signal}. Possible causes include out-of-memory, a manual kill, or an external supervisor; OOM is not confirmed.`,
+      possible_causes: oomEvidence
+        ? ['out-of-memory (stderr evidence)']
+        : ['out-of-memory (not confirmed)', 'manual kill', 'external supervisor/launcher'],
+      ...telemetry,
+    };
+  }
+  if (code && code !== 0) {
+    const last = _sanitizeStderrSummary(stderr);
+    return {
+      failure_kind: 'unexpected_exit',
+      error: `Python process exited unexpectedly with code ${code}.${last ? ' Last output: ' + last : ''}`,
+      possible_causes: ['non-zero Python exception', 'external kill/launch failure'],
+      ...telemetry,
+    };
+  }
+  return {
+    failure_kind: 'unexpected_exit',
+    error: 'Python process exited without a result.',
+    possible_causes: ['unexpected process exit', 'missing result payload'],
+    ...telemetry,
+  };
+}
+
 function runExperiment(config, opts) {
   opts = opts || {};
   if (activeExperimentRuns.size >= ML_MAX_CONCURRENT_EXPERIMENTS) {
@@ -1008,30 +1085,52 @@ function runExperiment(config, opts) {
       },
     };
     fs.writeFileSync(cfgPath, JSON.stringify(fullConfig, null, 2));
-    _updateRecord(rec.experiment_id, { status: 'running' });
+    const timeoutMs = _experimentTimeoutMs();
+    _updateRecord(rec.experiment_id, {
+      status: 'running',
+      max_train_time_sec: ML_MAX_TRAIN_TIME_SEC,
+      max_runtime_ms: timeoutMs,
+    });
 
-    const timeoutMs = (ML_MAX_TRAIN_TIME_SEC + 60) * 1000;
     const proc = childProcess.spawn(_pythonBin(),
       ['ml/experiment_runner.py', 'run', '--workdir', dir, '--config', cfgPath],
       { cwd: __dirname, env: process.env });
     rec._proc = proc;
 
-    const timer = setTimeout(() => {
-      try { proc.kill('SIGKILL'); } catch (_) {}
-      if (!experiments.get(rec.experiment_id) || experiments.get(rec.experiment_id).status === 'running') {
-        _updateRecord(rec.experiment_id, {
-          status: 'failed', error: `Training exceeded the ${ML_MAX_TRAIN_TIME_SEC}s limit.`,
-        });
-      }
-      // The process is killed; release the slot now and let the close handler
-      // no-op, so a missed close cannot leak the concurrency slot.
-      releaseSlot();
-    }, timeoutMs);
-    if (timer.unref) timer.unref();
-
+    let timer = null;
+    let settled = false;
+    const timeoutFired = { value: false };
     let lineBuf = '';
     let fullOut = '';
     let lastProgress = '';
+    let stderrBuf = '';
+    const teardown = () => { if (timer) clearTimeout(timer); releaseSlot(); };
+    const finalize = (patch) => {
+      if (settled) return null;
+      settled = true;
+      teardown();
+      const cur = experiments.get(rec.experiment_id);
+      if (!cur) return null;
+      _updateRecord(rec.experiment_id, { ...patch, updated_at: new Date().toISOString() });
+      return experiments.get(rec.experiment_id);
+    };
+
+    timer = setTimeout(() => {
+      timeoutFired.value = true;
+      try { proc.kill('SIGKILL'); } catch (_) {}
+      finalize({
+        status: 'failed',
+        error: `Training exceeded the ${ML_MAX_TRAIN_TIME_SEC}s limit.`,
+        failure_kind: 'timeout',
+        exit_code: null,
+        termination_signal: null,
+        timed_out: true,
+        last_progress: lastProgress || null,
+        stderr_summary: _sanitizeStderrSummary(stderrBuf),
+        possible_causes: ['backend-enforced timeout'],
+      });
+    }, timeoutMs);
+    if (timer.unref) timer.unref();
 
     proc.stdout.on('data', (chunk) => {
       const text = chunk.toString('utf8');
@@ -1054,33 +1153,74 @@ function runExperiment(config, opts) {
         cur.last_progress = lastProgress;
       }
     });
-    let stderrBuf = '';
     proc.stderr.on('data', (chunk) => {
       stderrBuf += chunk.toString('utf8');
       if (stderrBuf.length > 64 * 1024) stderrBuf = stderrBuf.slice(-64 * 1024);
     });
-    proc.on('close', (code) => {
-      clearTimeout(timer);
-      releaseSlot(); // release even if the record was deleted/already terminal
+    proc.on('close', (code, signal) => {
+      if (settled) {
+        // If the backend timeout already finalized, capture the final exit
+        // code/signal without changing the failure kind.
+        if (timeoutFired.value) {
+          const cur = experiments.get(rec.experiment_id);
+          if (cur && cur.failure_kind === 'timeout') {
+            _updateRecord(rec.experiment_id, {
+              exit_code: code ?? null,
+              termination_signal: signal || null,
+              timed_out: true,
+              stderr_summary: _sanitizeStderrSummary(stderrBuf),
+            });
+          }
+        }
+        return;
+      }
       const cur = experiments.get(rec.experiment_id);
-      if (!cur || cur.status !== 'running') return;
+      if (!cur) { teardown(); return; }
       const result = _lastJsonLine(fullOut + '\n' + lineBuf);
       if (result && result.type === 'result' && result.status === 'finished' && result.record) {
         const patch = _mergePythonMetadata(cur, result.record);
         patch.status = 'finished';
         patch.error = null;
-        _updateRecord(rec.experiment_id, patch);
+        patch.failure_kind = 'completed';
+        patch.exit_code = code ?? null;
+        patch.termination_signal = signal || null;
+        patch.timed_out = false;
+        patch.last_progress = lastProgress || null;
+        patch.stderr_summary = _sanitizeStderrSummary(stderrBuf);
+        finalize(patch);
       } else {
-        const detail = (result && result.error) || stderrBuf.slice(-2000).trim() || `exit code ${code}`;
-        _updateRecord(rec.experiment_id, { status: 'failed', error: String(detail).slice(0, 2000) });
+        const failure = _classifyProcessFailure({
+          code, signal, timedOut: timeoutFired.value, result, stderr: stderrBuf,
+        });
+        finalize({
+          status: 'failed',
+          error: failure.error,
+          failure_kind: failure.failure_kind,
+          error_code: failure.error_code || null,
+          error_details: failure.error_details || null,
+          possible_causes: failure.possible_causes || null,
+          exit_code: failure.exit_code,
+          termination_signal: failure.termination_signal,
+          timed_out: failure.timed_out,
+          last_progress: lastProgress || null,
+          stderr_summary: failure.stderr_summary,
+        });
       }
     });
     proc.on('error', (err) => {
-      clearTimeout(timer);
-      releaseSlot();
-      _updateRecord(rec.experiment_id, { status: 'failed', error: `Failed to start Python: ${err.message}` });
+      finalize({
+        status: 'failed',
+        error: `Failed to start Python: ${err.message}`,
+        failure_kind: 'spawn_error',
+        exit_code: null,
+        termination_signal: null,
+        timed_out: false,
+        last_progress: lastProgress || null,
+        stderr_summary: _sanitizeStderrSummary(stderrBuf),
+        possible_causes: ['python executable not found or spawn failure'],
+      });
     });
-    return rec;
+    return experiments.get(rec.experiment_id) || rec;
   } catch (e) {
     releaseSlot();
     // If setup failed after creating the record, don't leave a queued/running

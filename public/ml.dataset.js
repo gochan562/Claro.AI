@@ -86,14 +86,19 @@ async function mlUploadDataset(cellId) {
     const data = await mlApi('/api/ml/datasets/upload', {
       method: 'POST', body: { filename: file.name, content },
     });
-    Object.assign(cell.ml, {
-      filename: file.name, workspace_id: data.workspace_id,
-      profile: data.profile,
-      target_column: data.profile.columns[0] || '',
-      feature_columns: null,
-      view: { drop_columns: [], filters: [], sample: {} },
-    });
-    mlSetStatus(cell, 'ready', '');
+    const oldTarget = cell.ml.target_column ? String(cell.ml.target_column) : '';
+  const newTarget = data.profile.columns[0] || '';
+  Object.assign(cell.ml, {
+    filename: file.name, workspace_id: data.workspace_id,
+    profile: data.profile,
+    target_column: newTarget,
+    feature_columns: null,
+    view: { drop_columns: [], filters: [], sample: {} },
+  });
+  if (oldTarget !== newTarget && typeof mlRefreshPreprocessTargets === 'function') {
+    mlRefreshPreprocessTargets(cellId, oldTarget, newTarget);
+  }
+  mlSetStatus(cell, 'ready', '');
   } catch (e) {
     mlSetStatus(cell, 'error', e.message);
   }
@@ -410,16 +415,21 @@ async function mlLoadHfDataset(cellId) {
       body: { dataset_id, split: splitSel || null, config: cfgSel || null },
     });
     const info = ui.selected_info;
-    Object.assign(cell.ml, {
-      dataset_id, hf_config: cfgSel || cell.ml.hf_config || '',
-      hf_split: splitSel || cell.ml.hf_split || '',
-      hf_title: (info && (info.title || info.name)) || cell.ml.hf_title || '',
-      workspace_id: data.workspace_id, profile: data.profile,
-      target_column: data.profile.columns[0] || '',
-      feature_columns: null,
-      view: { drop_columns: [], filters: [], sample: {} },
-    });
-    mlSetStatus(cell, 'ready', '');
+    const oldTarget = cell.ml.target_column ? String(cell.ml.target_column) : '';
+  const newTarget = data.profile.columns[0] || '';
+  Object.assign(cell.ml, {
+    dataset_id, hf_config: cfgSel || cell.ml.hf_config || '',
+    hf_split: splitSel || cell.ml.hf_split || '',
+    hf_title: (info && (info.title || info.name)) || cell.ml.hf_title || '',
+    workspace_id: data.workspace_id, profile: data.profile,
+    target_column: newTarget,
+    feature_columns: null,
+    view: { drop_columns: [], filters: [], sample: {} },
+  });
+  if (oldTarget !== newTarget && typeof mlRefreshPreprocessTargets === 'function') {
+    mlRefreshPreprocessTargets(cellId, oldTarget, newTarget);
+  }
+  mlSetStatus(cell, 'ready', '');
   } catch (e) {
     // Surface the root cause when the backend attached structured
     // diagnostics (e.g. Errno 122 disk quota): "msg — root cause: Type: m".
@@ -447,8 +457,13 @@ function mlSaveDatasetConfig(cellId) {
   }
   const all = (cell.ml.profile.columns || []).filter((c) => c !== f.target_column);
   const explicit = feats.length && feats.length !== all.length ? feats : null;
-  cell.ml.target_column = f.target_column || '';
+  const oldTarget = cell.ml.target_column ? String(cell.ml.target_column) : '';
+  const newTarget = f.target_column || '';
+  cell.ml.target_column = newTarget;
   cell.ml.feature_columns = explicit;
+  if (oldTarget !== newTarget && typeof mlRefreshPreprocessTargets === 'function') {
+    mlRefreshPreprocessTargets(cellId, oldTarget, newTarget);
+  }
   const drops = String(f.drop_columns || '').split(',').map((s) => s.trim()).filter(Boolean);
   cell.ml.view = cell.ml.view || { drop_columns: [], filters: [], sample: {} };
   cell.ml.view.drop_columns = drops;

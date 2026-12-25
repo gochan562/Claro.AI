@@ -38,6 +38,13 @@ function buildMlCellElement(cell) {
   const err = document.createElement('div');
   err.innerHTML = mlErrorHtml(cell);
   div.appendChild(err);
+  const actionsHtml = mlPollActionsHtml(cell);
+  if (actionsHtml) {
+    const actions = document.createElement('div');
+    actions.className = 'ml-cell-actions-slot';
+    actions.innerHTML = actionsHtml;
+    div.appendChild(actions);
+  }
   return div;
 }
 

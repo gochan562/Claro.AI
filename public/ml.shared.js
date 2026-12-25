@@ -293,4 +293,13 @@ function mlStatusChip(cell) {
   return `<span class="ml-status ml-status-${map[s] || 'idle'}">${mlEsc(s)}</span>`;
 }
 
+function mlPollActionsHtml(cell) {
+  if (!cell.ml || !cell.ml.poll_resumable) return '';
+  return `<div class="ml-cell-actions">
+    <button class="cell-btn" onclick="mlResumePolling(${cell.id})">Resume polling</button>
+    <button class="cell-btn" onclick="mlStopPolling(${cell.id}, 'Polling stopped by user. The experiment may still be running; check Experiments or resume polling.')">Stop polling</button>
+    <span class="ml-hint">Last progress: ${mlEsc(cell.ml.last_progress || 'n/a')}</span>
+  </div>`;
+}
+
 // ── Module 2 · Dataset — uploads, Hugging Face selection, profiling and exploration ──

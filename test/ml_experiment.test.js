@@ -62,6 +62,22 @@ async function run() {
   expectErr(() => ml.validatePredictRequest({}), 'bad_request');
   expectErr(() => ml.validateSearchConfig({ method: 'grid', params: {} }), 'bad_request');
   expectErr(() => ml.validateCvConfig({ method: 'kfold', folds: 99 }), 'bad_request');
+  {
+    const base = {
+      workspace_id: 'mlw_0123456789ab', task: 'classification', target_column: 'y',
+      feature_columns: ['x'],
+      split: { strategy: 'train_val_test', train_frac: 0.7, val_frac: 0.15, test_frac: 0.15 },
+      preprocessing: {}, model: { family: 'LogisticRegression', params: {} },
+    };
+    const withSafety = ml.validateExperimentConfig(Object.assign({}, base, {
+      cardinality_safety: { max_dense_bytes: 123 },
+    }));
+    assert.strictEqual(withSafety.cardinality_safety.max_dense_bytes, 123);
+    expectErr(() => ml.validateExperimentConfig(Object.assign({}, base, {
+      cardinality_safety: 'nope',
+    })), 'bad_request');
+    console.log('✓ cardinality safety thresholds configurable via config');
+  }
   console.log('✓ validation rejects bad configs with codes');
 
   // ── 2. JS catalog parity with the Python catalog ──

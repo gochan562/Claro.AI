@@ -207,6 +207,216 @@ class PreprocessingTest(unittest.TestCase):
                 {'numeric': {'scaler': 'bogus'}}, ['age'], ['city'])
 
 
+class PreprocessingSafetyTest(unittest.TestCase):
+    """Phase 1/2: target-leak rejection and high-cardinality/dense-memory
+    safety checks before fitting, plus sparse compatibility."""
+
+    def test_target_leak_rejected_in_all_fields(self):
+        base = {'numeric_columns': ['age'], 'categorical_columns': ['city'],
+                'numeric': {'log_columns': []}}
+        cases = {
+            'numeric': {'numeric_columns': ['age', 'target']},
+            'categorical': {'categorical_columns': ['city', 'target']},
+            'log': {'numeric': {'log_columns': ['target']}},
+        }
+        for field, override in cases.items():
+            cfg = json.loads(json.dumps(base))
+            cfg.update(override)
+            if field == 'categorical':
+                num_cols, cat_cols = ['age', 'target'], ['city', 'target']
+            else:
+                num_cols, cat_cols = ['age', 'target'], ['city']
+            spec = pp.validate_preprocessing_config(cfg, num_cols, cat_cols)
+            with self.assertRaises(pp.PreprocessingValidationError) as ctx:
+                pp.validate_preprocessing_target('target', spec)
+            self.assertEqual(ctx.exception.code, 'preprocessing_target_leak')
+            self.assertIn('target', str(ctx.exception).lower())
+            self.assertIn('y', str(ctx.exception).lower())
+            self.assertIn(field if field != 'log' else 'log',
+                          str(ctx.exception.details['fields']))
+
+    def test_high_cardinality_ids_urls_paths_text_blocked(self):
+        X = pd.DataFrame({
+            'age': list(range(50)),
+            'user_id': list(range(50)),
+            'url': [f'https://example.com/{i}' for i in range(50)],
+            'path': [f'/var/data/{i}.csv' for i in range(50)],
+            'text': [f'alpha beta gamma delta epsilon zeta {i}' for i in range(50)],
+            'city': [['a', 'b', 'c'][i % 3] for i in range(50)],
+        })
+        cfg = {'numeric_columns': ['age'],
+               'categorical_columns': ['user_id', 'url', 'path', 'text', 'city']}
+        spec = pp.validate_preprocessing_config(
+            cfg, ['age', 'user_id', 'url', 'path', 'text', 'city'],
+            ['user_id', 'url', 'path', 'text', 'city'])
+        with self.assertRaises(pp.PreprocessingSafetyError) as ctx:
+            pp.check_cardinality_safety(X, spec['categorical_columns'], spec,
+                                       numeric_columns=['age'])
+        blocked = {c['column']: c for c in ctx.exception.details['blocking_columns']}
+        for col in ('user_id', 'url', 'path', 'text'):
+            self.assertIn(col, blocked)
+            self.assertTrue(blocked[col]['suggestions'])
+        self.assertNotIn('city', blocked, 'low-cardinality column must not block')
+        msg = str(ctx.exception)
+        self.assertIn('user_id', msg)
+        self.assertIn('TF-IDF', msg, 'free-form text should suggest a vectorizer')
+        self.assertIn('Estimated dense matrix', msg)
+
+    def test_low_cardinality_passes_and_estimates_memory(self):
+        X = pd.DataFrame({'age': list(range(100)), 'city': [f'c{i % 5}' for i in range(100)]})
+        cfg = {'numeric_columns': ['age'], 'categorical_columns': ['city']}
+        spec = pp.validate_preprocessing_config(cfg, ['age', 'city'], ['city'])
+        d = pp.check_cardinality_safety(X, spec['categorical_columns'], spec,
+                                       numeric_columns=['age'])
+        self.assertEqual(d['checked'], 1)
+        self.assertEqual(d['blocking_columns'], [])
+        # 100 rows x (1 numeric + 5 one-hot) x 8 bytes x 1.25 overhead
+        self.assertEqual(d['estimated_dense_bytes'], 100 * 6 * 8 * 1.25)
+        self.assertEqual(d['estimated_dense_width'], 6)
+
+    def test_dense_memory_limit_blocks_but_sparse_effective_does_not(self):
+        n = 2000
+        X = pd.DataFrame({'age': list(range(n)), 'cat': [f'c{i % 300}' for i in range(n)]})
+        cfg = {'numeric_columns': ['age'], 'categorical_columns': ['cat']}
+        spec = pp.validate_preprocessing_config(cfg, ['age', 'cat'], ['cat'])
+        th = {'max_dense_bytes': 1024 * 1024}  # 1 MiB
+        with self.assertRaises(pp.PreprocessingSafetyError) as ctx:
+            pp.check_cardinality_safety(X, spec['categorical_columns'], spec,
+                                       thresholds=th, numeric_columns=['age'],
+                                       sparse_effective=False)
+        self.assertIn('memory_limit', str(ctx.exception))
+        d = pp.check_cardinality_safety(X, spec['categorical_columns'], spec,
+                                       thresholds=th, numeric_columns=['age'],
+                                       sparse_effective=True)
+        self.assertEqual(d['blocking_columns'], [])
+        self.assertTrue(d['sparse_effective'])
+
+    def test_supports_sparse_compatibility(self):
+        from ml import models as mm
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.svm import SVC
+        from sklearn.ensemble import (RandomForestClassifier,
+                                     HistGradientBoostingClassifier)
+        from sklearn.naive_bayes import GaussianNB
+        self.assertTrue(mm.supports_sparse(LogisticRegression()))
+        self.assertTrue(mm.supports_sparse(SVC()))
+        self.assertTrue(mm.supports_sparse(RandomForestClassifier()))
+        self.assertFalse(mm.supports_sparse(HistGradientBoostingClassifier()))
+        self.assertFalse(mm.supports_sparse(GaussianNB()))
+
+    def _run_runner_payload(self, cfg, workdir):
+        import subprocess
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cfg_path = os.path.join(workdir, 'config.json')
+        with open(cfg_path, 'w') as f:
+            json.dump(cfg, f)
+        env = dict(os.environ)
+        env['PYTHONPATH'] = repo + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
+        r = subprocess.run(
+            [sys.executable, os.path.join(repo, 'ml', 'experiment_runner.py'),
+             'run', '--workdir', workdir, '--config', cfg_path],
+            capture_output=True, text=True, timeout=120, cwd=repo, env=env)
+        lines = [ln for ln in r.stdout.splitlines() if ln.strip().startswith('{')]
+        self.assertTrue(lines, r.stderr[-2000:])
+        return json.loads(lines[-1])
+
+    def test_sparse_optin_compatible_and_dense_only_fallback(self):
+        base = tempfile.mkdtemp(prefix='ml_sparse_')
+        ws = 'mlw_sparse0001'
+        try:
+            df = pd.DataFrame({
+                'age': [20 + (i % 50) for i in range(60)],
+                'city': [['a', 'b', 'c'][i % 3] for i in range(60)],
+                'bought': ['yes' if i % 2 else 'no' for i in range(60)],
+            })
+            manifest = {'workspace_id': ws, 'source_type': 'upload',
+                        'sha256': '0' * 64, 'rows': len(df),
+                        'columns': list(df.columns), 'format': 'csv'}
+            dm.save_workspace(base, ws, df, manifest)
+
+            def cfg(model_family, sparse):
+                return {
+                    'workspace_id': ws, 'workspace_base': base,
+                    'task': 'classification', 'target_column': 'bought',
+                    'feature_columns': ['age', 'city'],
+                    'split': {'strategy': 'train_val_test', 'train_frac': 0.7,
+                              'val_frac': 0.15, 'test_frac': 0.15, 'seed': 42,
+                              'shuffle': True},
+                    'preprocessing': {
+                        'numeric_columns': ['age'],
+                        'categorical_columns': ['city'],
+                        'numeric': {'impute': 'median', 'scaler': 'standard'},
+                        'categorical': {'impute': 'most_frequent', 'encoder': 'onehot',
+                                        'sparse_output': sparse},
+                    },
+                    'model': {'family': model_family, 'params': {}},
+                    'seed': 42, 'limits': {'max_time_sec': 60},
+                }
+
+            workdir = tempfile.mkdtemp(prefix='ml_sparse_run_')
+            try:
+                p1 = self._run_runner_payload(cfg('LogisticRegression', True), workdir)
+                self.assertEqual(p1.get('status'), 'finished')
+                self.assertTrue(p1['record']['preprocessing_safety']['sparse_effective'],
+                                'sparse-capable model should use sparse encoding')
+            finally:
+                shutil.rmtree(workdir, ignore_errors=True)
+
+            workdir2 = tempfile.mkdtemp(prefix='ml_sparse_run2_')
+            try:
+                p2 = self._run_runner_payload(cfg('HistGradientBoostingClassifier', True), workdir2)
+                self.assertEqual(p2.get('status'), 'finished')
+                self.assertFalse(p2['record']['preprocessing_safety']['sparse_effective'],
+                                 'dense-only model should fall back to dense')
+            finally:
+                shutil.rmtree(workdir2, ignore_errors=True)
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+
+    def test_runner_rejects_target_in_preprocessing_structured(self):
+        base = tempfile.mkdtemp(prefix='ml_leak_')
+        ws = 'mlw_leak000001'
+        workdir = tempfile.mkdtemp(prefix='ml_leak_run_')
+        try:
+            df = pd.DataFrame({
+                'age': list(range(60)),
+                'city': [i % 3 for i in range(60)],
+                'target': [i % 2 for i in range(60)],
+            })
+            manifest = {'workspace_id': ws, 'source_type': 'upload',
+                        'sha256': '0' * 64, 'rows': len(df),
+                        'columns': list(df.columns), 'format': 'csv'}
+            dm.save_workspace(base, ws, df, manifest)
+            cfg = {
+                'workspace_id': ws, 'workspace_base': base,
+                'task': 'regression', 'target_column': 'target',
+                'feature_columns': ['age', 'city'],
+                'split': {'strategy': 'train_val_test', 'train_frac': 0.7,
+                          'val_frac': 0.15, 'test_frac': 0.15, 'seed': 42,
+                          'shuffle': True},
+                'preprocessing': {
+                    'numeric_columns': ['age', 'target'],
+                    'categorical_columns': ['city'],
+                    'numeric': {'impute': 'median', 'scaler': 'standard'},
+                    'categorical': {'impute': 'most_frequent', 'encoder': 'onehot'},
+                },
+                'model': {'family': 'LinearRegression', 'params': {}},
+                'seed': 42, 'limits': {'max_time_sec': 60},
+            }
+            payload = self._run_runner_payload(cfg, workdir)
+            self.assertEqual(payload.get('status'), 'failed')
+            self.assertEqual(payload.get('code'), 'preprocessing_target_leak')
+            self.assertIn('target', payload.get('error', '').lower())
+            self.assertIn('preprocessing', payload.get('error', '').lower())
+            self.assertNotIn('Traceback', payload.get('error', ''))
+            self.assertIn('numeric_columns', payload.get('details', {}).get('fields', []))
+            self.assertFalse(os.path.exists(os.path.join(workdir, 'model.joblib')),
+                             'must fail before fitting')
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+            shutil.rmtree(workdir, ignore_errors=True)
+
+
 class ModelsTest(unittest.TestCase):
     def test_catalog_coverage(self):
         from ml.models import CATALOG

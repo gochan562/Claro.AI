@@ -1,0 +1,72 @@
+{
+  "experiment_id": "exp_5f250c06de48",
+  "name": "Predictor cell 12",
+  "notes": "",
+  "status": "failed",
+  "task": "regression",
+  "created_at": "2026-12-25T06:01:08.171Z",
+  "updated_at": "2026-12-25T06:01:10.588Z",
+  "config": {
+    "workspace_id": "mlw_955bd4014984",
+    "task": "regression",
+    "target_column": "token_count",
+    "feature_columns": [
+      "language_score",
+      "dump"
+    ],
+    "dataset_view": {
+      "drop_columns": [],
+      "filters": []
+    },
+    "split": {
+      "strategy": "train_val_test",
+      "train_frac": 0.7,
+      "val_frac": 0.15,
+      "test_frac": 0.15,
+      "seed": 42,
+      "shuffle": true,
+      "stratify": true,
+      "group_column": null
+    },
+    "preprocessing": {
+      "numeric_columns": [
+        "language_score",
+        "token_count"
+      ],
+      "categorical_columns": [
+        "dump"
+      ],
+      "numeric": {
+        "impute": "median",
+        "impute_value": 0,
+        "scaler": "standard",
+        "log_columns": []
+      },
+      "categorical": {
+        "impute": "most_frequent",
+        "impute_value": "missing",
+        "encoder": "onehot"
+      }
+    },
+    "model": {
+      "family": "LinearRegression",
+      "params": {}
+    },
+    "seed": 42,
+    "cv": {
+      "method": "auto",
+      "folds": 5,
+      "scoring": null,
+      "seed": 42
+    },
+    "search": null,
+    "name": "Predictor cell 12",
+    "notes": ""
+  },
+  "metrics": null,
+  "runtime_sec": null,
+  "error": "Traceback (most recent call last):\n  File \"/Users/bebeyo/Desktop/Claro.AI/ml/experiment_runner.py\", line 617, in cmd_run\n    pre, pre_spec = pp.build_preprocessor(cfg.get('preprocessing') or {}, num_cols, cat_cols)\n  File \"/Users/bebeyo/Desktop/Claro.AI/ml/preprocessing.py\", line 87, in build_preprocessor\n    spec = validate_preprocessing_config(cfg, numeric_cols, categorical_cols)\n  File \"/Users/bebeyo/Desktop/Claro.AI/ml/preprocessing.py\", line 56, in validate_preprocessing_config\n    raise PreprocessingError('Numeric column %r is not numeric.' % c)\nml.preprocessing.PreprocessingError: Numeric column 'token_count' is not numeric.\n",
+  "parent_id": null,
+  "rerun_of": null,
+  "last_progress": "preprocessing: fit on train only"
+}

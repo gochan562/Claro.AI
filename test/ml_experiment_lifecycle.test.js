@@ -15,7 +15,8 @@ const path = require('path');
 const MODULE_PATH = require.resolve('../ml_experiment_backend');
 const EXPERIMENTS_DIR = path.join(__dirname, '..', 'ml_experiments');
 const WORKSPACES_DIR = path.join(__dirname, '..', 'ml_workspaces');
-const ENV_KEYS = ['PYTHON_BIN', 'ML_MAX_CONCURRENT_EXPERIMENTS', 'ML_EXPERIMENT_RETENTION_DAYS'];
+const ENV_KEYS = ['PYTHON_BIN', 'ML_MAX_CONCURRENT_EXPERIMENTS', 'ML_EXPERIMENT_RETENTION_DAYS',
+  'ML_MAX_TRAIN_TIME_SEC', 'ML_TRAIN_TIMEOUT_GRACE_SEC'];
 
 function loadBackend(env) {
   const saved = {};
@@ -42,7 +43,9 @@ function writeFakePython(dir) {
 if [ -n "$FAKE_PY_PID_FILE" ]; then echo "$$" >> "$FAKE_PY_PID_FILE"; fi
 case "$FAKE_MODE" in
   slow) sleep 1.5 ;;
+  hang) sleep 30 ;;
   fail) echo "boom" >&2; exit 3 ;;
+  signal) kill -KILL $$ ;;
 esac
 echo '{"type":"result","status":"finished","record":{"metrics":{"test":{}},"runtime_sec":1,"target_column":"y","feature_columns":["x"],"model_family":"Fake","search":null,"children":[]}}'
 exit 0
@@ -275,6 +278,69 @@ async function testFailedRunReleasesSlot() {
   }
 }
 
+async function testProcessFailureTelemetry() {
+  const dir = tmpdir();
+  const py = writeFakePython(dir);
+  const wsId = newId('mlw_');
+  makeWorkspace(wsId);
+  const loaded = loadBackend({
+    PYTHON_BIN: py,
+    ML_MAX_CONCURRENT_EXPERIMENTS: '1',
+    ML_EXPERIMENT_RETENTION_DAYS: '0',
+    ML_MAX_TRAIN_TIME_SEC: '1',
+    ML_TRAIN_TIMEOUT_GRACE_SEC: '1',
+  });
+  try {
+    const ml = loaded.ml;
+    const cfg = validConfig(ml, wsId);
+    const waitDone = (expId) => waitUntil(() => {
+      const r = ml.getExperiment(expId);
+      return r && (r.status === 'finished' || r.status === 'failed') ? r : null;
+    }, 10000);
+
+    // Non-zero exit code: unexpected_exit, no traceback in the browser payload.
+    process.env.FAKE_MODE = 'fail';
+    const a = ml.runExperiment(cfg);
+    const doneA = await waitDone(a.experiment_id);
+    assert.strictEqual(doneA.status, 'failed');
+    assert.strictEqual(doneA.failure_kind, 'unexpected_exit');
+    assert.strictEqual(doneA.exit_code, 3);
+    assert.strictEqual(doneA.termination_signal, null);
+    assert(/code 3/.test(doneA.error), `unexpected exit error: ${doneA.error}`);
+    assert(!/\bTraceback\b/.test(doneA.error), 'must not expose a traceback');
+    assert.strictEqual(ml.getActiveExperimentCount(), 0, 'slot released after non-zero exit');
+
+    // Signal termination (SIGKILL): report signal, list OOM as unconfirmed.
+    process.env.FAKE_MODE = 'signal';
+    const b = ml.runExperiment(cfg);
+    const doneB = await waitDone(b.experiment_id);
+    assert.strictEqual(doneB.status, 'failed');
+    assert.strictEqual(doneB.failure_kind, 'signal');
+    assert.strictEqual(doneB.termination_signal, 'SIGKILL');
+    assert.strictEqual(doneB.exit_code, null);
+    assert(/not confirmed/i.test(doneB.error), `signal should list OOM as unconfirmed: ${doneB.error}`);
+    assert(!/out-of-memory indication/i.test(doneB.error), 'must not claim OOM without evidence');
+    assert.strictEqual(ml.getActiveExperimentCount(), 0, 'slot released after signal');
+
+    // Backend-enforced timeout (1s limit + 1s grace) kills the hang.
+    process.env.FAKE_MODE = 'hang';
+    const c = ml.runExperiment(cfg);
+    const doneC = await waitDone(c.experiment_id);
+    assert.strictEqual(doneC.status, 'failed');
+    assert.strictEqual(doneC.failure_kind, 'timeout');
+    assert.strictEqual(doneC.timed_out, true);
+    assert(/exceeded/i.test(doneC.error), `timeout error: ${doneC.error}`);
+    assert.strictEqual(ml.getActiveExperimentCount(), 0, 'slot released after timeout');
+    console.log('✓ process telemetry: non-zero exit, signal (no unconfirmed OOM), backend timeout');
+  } finally {
+    cleanupInstance(loaded.ml);
+    delete process.env.FAKE_MODE;
+    loaded.restore();
+    removeDir(dir);
+    removeDir(path.join(WORKSPACES_DIR, wsId));
+  }
+}
+
 function setupRetentionFixture(retentionDays, extraEnv) {
   const dir = tmpdir();
   const py = writeFakePython(dir);
@@ -485,6 +551,7 @@ async function main() {
     testConcurrencyLimitOne,
     testConcurrencyLimitTwo,
     testFailedRunReleasesSlot,
+    testProcessFailureTelemetry,
     testExplicitDeleteRunningReleasesSlot,
     testRetentionDisabled,
     testRetentionDryRun,

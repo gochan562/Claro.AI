@@ -1,0 +1,63 @@
+{
+  "workspace_id": "mlw_955bd4014984",
+  "task": "regression",
+  "target_column": "token_count",
+  "feature_columns": [
+    "file_path",
+    "language_score",
+    "dump",
+    "global_id",
+    "text",
+    "domain",
+    "round"
+  ],
+  "dataset_view": {
+    "drop_columns": [],
+    "filters": []
+  },
+  "split": {
+    "strategy": "train_val_test",
+    "train_frac": 0.7,
+    "val_frac": 0.15,
+    "test_frac": 0.15,
+    "seed": 42,
+    "shuffle": true,
+    "stratify": false,
+    "group_column": null
+  },
+  "preprocessing": {
+    "numeric_columns": [],
+    "categorical_columns": [],
+    "numeric": {
+      "impute": "median",
+      "impute_value": 0,
+      "scaler": "standard",
+      "log_columns": []
+    },
+    "categorical": {
+      "impute": "most_frequent",
+      "impute_value": "missing",
+      "encoder": "onehot"
+    }
+  },
+  "model": {
+    "family": "LinearRegression",
+    "params": {}
+  },
+  "seed": 42,
+  "cv": {
+    "method": "auto",
+    "folds": 5,
+    "scoring": null,
+    "seed": 42
+  },
+  "search": null,
+  "name": "Predictor cell 11",
+  "notes": "",
+  "experiment_id": "exp_7745b8db3f69",
+  "workspace_base": "/Users/bebeyo/Desktop/Claro.AI",
+  "limits": {
+    "max_trials": 30,
+    "max_time_sec": 600
+  }
+}

@@ -228,3 +228,21 @@ def build_estimator(family, params, seed):
 
 def supports_proba(estimator):
     return hasattr(estimator, 'predict_proba')
+
+
+def supports_sparse(estimator):
+    """True when the estimator's sklearn tags accept sparse input.
+
+    Used so opt-in sparse one-hot encoding is not blindly applied to dense-only
+    estimators (e.g. histogram-based boosting / Naive Bayes). Falls back to
+    False when tags are unavailable, keeping the safe default (dense).
+    """
+    try:
+        tags = estimator.__sklearn_tags__()
+        return bool(getattr(getattr(tags, 'input_tags', None), 'sparse', False))
+    except Exception:
+        pass
+    try:
+        return bool(estimator._get_tags().get('input_tags', {}).get('sparse', False))
+    except Exception:
+        return False

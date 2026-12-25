@@ -866,7 +866,13 @@ app.post('/api/ml/experiments', strictLimiter, async (req, res) => {
   try {
     const config = mlBackend.validateExperimentConfig(req.body);
     const rec = mlBackend.runExperiment(config);
-    return res.json({ experiment_id: rec.experiment_id, status: rec.status, config });
+    return res.json({
+      experiment_id: rec.experiment_id,
+      status: rec.status,
+      config,
+      max_runtime_ms: rec.max_runtime_ms || null,
+      max_train_time_sec: rec.max_train_time_sec || null,
+    });
   } catch (err) { return _mlErr(res, err); }
 });
 

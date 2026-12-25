@@ -1,0 +1,285 @@
+{
+  "experiment_id": "exp_7c60f7d9a2b5",
+  "name": "Predictor cell 12",
+  "notes": "",
+  "status": "finished",
+  "task": "regression",
+  "created_at": "2026-12-25T06:02:05.543Z",
+  "updated_at": "2026-12-25T06:02:08.610Z",
+  "config": {
+    "workspace_id": "mlw_955bd4014984",
+    "task": "regression",
+    "target_column": "token_count",
+    "feature_columns": [
+      "language_score",
+      "dump"
+    ],
+    "dataset_view": {
+      "drop_columns": [],
+      "filters": []
+    },
+    "split": {
+      "strategy": "train_val_test",
+      "train_frac": 0.7,
+      "val_frac": 0.15,
+      "test_frac": 0.15,
+      "seed": 42,
+      "shuffle": true,
+      "stratify": true,
+      "group_column": null
+    },
+    "preprocessing": {
+      "numeric_columns": [
+        "language_score"
+      ],
+      "categorical_columns": [
+        "dump"
+      ],
+      "numeric": {
+        "impute": "median",
+        "impute_value": 0,
+        "scaler": "standard",
+        "log_columns": []
+      },
+      "categorical": {
+        "impute": "most_frequent",
+        "impute_value": "missing",
+        "encoder": "onehot"
+      }
+    },
+    "model": {
+      "family": "LinearRegression",
+      "params": {}
+    },
+    "seed": 42,
+    "cv": {
+      "method": "auto",
+      "folds": 5,
+      "scoring": null,
+      "seed": 42
+    },
+    "search": null,
+    "name": "Predictor cell 12",
+    "notes": ""
+  },
+  "metrics": {
+    "task": "regression",
+    "train": {
+      "mae": 427.0053383351273,
+      "mse": 1119195.2321859132,
+      "rmse": 1057.920239047308,
+      "r2": 0.007736966797379563
+    },
+    "validation": {
+      "mae": 413.93200988379317,
+      "mse": 672758.2725690543,
+      "rmse": 820.2184297911467,
+      "r2": 0.00859313020563135
+    },
+    "test": {
+      "mae": 414.67506303659576,
+      "mse": 729503.2596687251,
+      "rmse": 854.1096297716851,
+      "r2": 0.004597574769102941
+    },
+    "cv": {
+      "method": "auto",
+      "folds": 5,
+      "scoring": "r2",
+      "mean": 0.0019265443683641249,
+      "std": 0.001175544420414429,
+      "scores": [
+        0.001743064387025428,
+        0.0003437702687454358,
+        0.0018985753712981168,
+        0.003998450394979702,
+        0.001648861419771941
+      ]
+    },
+    "importance": {
+      "method": "coefficients",
+      "features": [
+        {
+          "feature": "dump_CC-MAIN-2016-50",
+          "value": 225.1265403755304
+        },
+        {
+          "feature": "dump_CC-MAIN-2021-17",
+          "value": 163.35920042385234
+        },
+        {
+          "feature": "dump_CC-MAIN-2021-49",
+          "value": 153.48692196999895
+        },
+        {
+          "feature": "dump_CC-MAIN-2023-23",
+          "value": 151.41462472187112
+        },
+        {
+          "feature": "dump_CC-MAIN-2014-35",
+          "value": 150.85280246039648
+        },
+        {
+          "feature": "dump_CC-MAIN-2020-45",
+          "value": 143.0314675020357
+        },
+        {
+          "feature": "dump_CC-MAIN-2017-30",
+          "value": 134.22738138426848
+        },
+        {
+          "feature": "dump_CC-MAIN-2016-44",
+          "value": 133.05419641642516
+        },
+        {
+          "feature": "dump_CC-MAIN-2017-17",
+          "value": 113.1272601173536
+        },
+        {
+          "feature": "dump_CC-MAIN-2016-18",
+          "value": 110.27552686541215
+        },
+        {
+          "feature": "dump_CC-MAIN-2023-50",
+          "value": 109.88408220712375
+        },
+        {
+          "feature": "dump_CC-MAIN-2017-22",
+          "value": 108.26998935405653
+        },
+        {
+          "feature": "dump_CC-MAIN-2023-40",
+          "value": 107.97270336436475
+        },
+        {
+          "feature": "dump_CC-MAIN-2020-05",
+          "value": 107.9644677890205
+        },
+        {
+          "feature": "dump_CC-MAIN-2017-04",
+          "value": 105.23024304695991
+        },
+        {
+          "feature": "dump_CC-MAIN-2022-40",
+          "value": 103.34388138149676
+        },
+        {
+          "feature": "dump_CC-MAIN-2015-18",
+          "value": 102.99442958350784
+        },
+        {
+          "feature": "dump_CC-MAIN-2023-06",
+          "value": 102.55421191664182
+        },
+        {
+          "feature": "dump_CC-MAIN-2024-18",
+          "value": 101.45021696596875
+        },
+        {
+          "feature": "dump_CC-MAIN-2016-36",
+          "value": 100.59043956677412
+        }
+      ]
+    }
+  },
+  "runtime_sec": 1.61,
+  "error": null,
+  "parent_id": null,
+  "rerun_of": null,
+  "last_progress": "feature importance",
+  "dataset": {
+    "workspace_id": "mlw_955bd4014984",
+    "source": "huggingface",
+    "source_name": "m-a-p/FineFineWeb",
+    "sha256": "9b2c9c064f1c6aa1fcfe2e47cb518882d3e05f8e835b255dfaa0cfbc03983751",
+    "rows": 50000,
+    "columns": [
+      "url",
+      "date",
+      "file_path",
+      "language_score",
+      "token_count",
+      "dump",
+      "global_id",
+      "lang",
+      "text",
+      "domain",
+      "round"
+    ]
+  },
+  "target_column": "token_count",
+  "feature_columns": [
+    "language_score",
+    "dump"
+  ],
+  "split": {
+    "config": {
+      "strategy": "train_val_test",
+      "train_frac": 0.7,
+      "val_frac": 0.15,
+      "test_frac": 0.15,
+      "seed": 42,
+      "shuffle": true,
+      "stratify": true,
+      "group_column": null
+    },
+    "notes": [],
+    "counts": {
+      "train": 34999,
+      "validation": 7501,
+      "test": 7500
+    }
+  },
+  "preprocessing": {
+    "numeric_columns": [
+      "language_score"
+    ],
+    "categorical_columns": [
+      "dump"
+    ],
+    "numeric": {
+      "impute": "median",
+      "impute_value": 0,
+      "scaler": "standard",
+      "log_columns": []
+    },
+    "categorical": {
+      "impute": "most_frequent",
+      "impute_value": "missing",
+      "encoder": "onehot"
+    }
+  },
+  "preprocessing_summary": "numeric [language_score]: impute=median, scaler=standard; categorical [dump]: impute=most_frequent, encoder=onehot",
+  "model_family": "LinearRegression",
+  "model_params": {},
+  "seed": 42,
+  "cv": {
+    "method": "auto",
+    "folds": 5,
+    "scoring": "r2",
+    "scores": [
+      0.001743064387025428,
+      0.0003437702687454358,
+      0.0018985753712981168,
+      0.003998450394979702,
+      0.001648861419771941
+    ],
+    "mean": 0.0019265443683641249,
+    "std": 0.001175544420414429
+  },
+  "search": null,
+  "children": [],
+  "artifacts": [
+    "config.json",
+    "metrics.json",
+    "model.joblib",
+    "split.joblib"
+  ],
+  "software": {
+    "python": "3.9.6",
+    "scikit-learn": "1.6.1",
+    "numpy": "2.0.2",
+    "pandas": "2.3.3",
+    "joblib": "1.5.3"
+  }
+}

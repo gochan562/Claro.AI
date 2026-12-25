@@ -1,15 +1,16 @@
 'use strict';
 // Classical-ML cell tests: creation, rendering, persistence, migration,
-// and config helpers — driven against the real dashboard-app.js plus
-// ml_experiment.js in jsdom. No network.
+// and config helpers — driven against the real dashboard-app.js plus the ML
+// classic scripts (concatenated) in jsdom. No network.
 
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
 
+const { readMLSources } = require('./helpers/ml-sources');
 const APP_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'dashboard-app.js'), 'utf8');
-const ML_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ml_experiment.js'), 'utf8');
+const ML_SRC = readMLSources();
 
 function makeWindow(savedRegistry) {
   const dom = new JSDOM(
@@ -209,7 +210,7 @@ async function main() {
     // only has flat f1_macro/f1_weighted (this exact bug class: the compare
     // view showed dashes for months after the metrics table was fixed).
     assert(!/\(m\.macro \|\| \{\}\)/.test(ML_SRC) && !/\(m\.weighted \|\| \{\}\)/.test(ML_SRC),
-      'no legacy nested macro/weighted reads remain in ml_experiment.js');
+      'no legacy nested macro/weighted reads remain in the ML frontend sources');
   });
 
   await test('10. missing/null F1 values render as dash without throwing', () => {

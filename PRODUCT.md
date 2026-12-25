@@ -50,14 +50,18 @@ stitching model cards, scripts, and GPU services together by hand.
   framework or build step. Existing libraries: CodeMirror 5, xterm.js,
   Chart.js, marked + DOMPurify, vendored Lucide.
 - Cell types in the Add Cell menu: Code, Markdown, Model, Parameter, Dataset,
-  Split, Preprocess, Predictor, Evaluate, Predict (classical-ML cells live in
-  `public/ml_experiment.js`).
+  Split, Preprocess, Predictor, Evaluate, Predict (classical-ML cells live in the
+  classic scripts `public/ml.shared.js`, `ml.dataset.js`, `ml.pipeline.js`,
+  `ml.results.js`, `ml.experiments.js`, with `ml_experiment.js` as the
+  compatibility entry/integration layer).
 - `public/design-tokens.css` is the token layer; `public/dashboard.html` also
   carries a large inline `<style>` block. `public/index.html` is fully inline.
 - Light and dark themes both ship and are switched from the UI (`public/theme.js`, `data-theme-toggle`).
 - Must keep working with existing inline `onclick` handlers and IDs/classes
-  referenced by `dashboard-app.js`, `ml_experiment.js`, `training_ui.js`,
-  `byok.js`, and `navigation.js`.
+  referenced by `dashboard-app.js`, the ML classic scripts
+  (`ml.shared.js`, `ml.dataset.js`, `ml.pipeline.js`, `ml.results.js`,
+  `ml.experiments.js`, `ml_experiment.js`), `training_ui.js`, `byok.js`, and
+  `navigation.js`.
 
 ## Brand Commitments
 
@@ -72,8 +76,11 @@ stitching model cards, scripts, and GPU services together by hand.
 
 - `README.md`, `docs/BYOK.md`.
 - `public/index.html`, `public/dashboard.html`, `public/design-tokens.css`.
-- `public/dashboard-app.js`, `public/ml_experiment.js`, `public/training_ui.js`,
-  `public/byok.js`, `public/navigation.js`, `public/storage_manager.js`.
+- `public/dashboard-app.js`, `public/ml.shared.js`, `public/ml.dataset.js`,
+  `public/ml.pipeline.js`, `public/ml.results.js`, `public/ml.experiments.js`,
+  `public/ml_experiment.js`, `public/ml-experiment.css`,
+  `public/training_ui.js`, `public/byok.js`, `public/navigation.js`,
+  `public/storage_manager.js`.
 - No customers, testimonials, benchmarks, or pricing exist; landing copy must
   not invent them.
 

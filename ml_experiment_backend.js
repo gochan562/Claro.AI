@@ -837,6 +837,79 @@ function _stripForDisk(rec) {
   return rest;
 }
 
+// ── Experiment metadata contract ───────────────────────────────────────────
+// The Python runner is authoritative for run metadata (dataset fingerprint,
+// split counts, preprocessing, used model params, seed, CV/search results,
+// metrics, runtime, software, artifact list). The Node record is authoritative
+// for lifecycle/config fields (experiment_id, name, notes, config, parent,
+// status transitions, error). On a successful run only the whitelisted,
+// shape-validated Python fields below are copied into the stored record;
+// lifecycle and configuration fields are never overwritten. Unknown or
+// malformed Python output is ignored field-by-field so a partial result cannot
+// damage an existing experiment.
+const _HEX64 = /^[a-f0-9]{64}$/i;
+
+function _isPlainObject(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function _mergePythonMetadata(rec, r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return {};
+  const patch = {};
+
+  if (_isPlainObject(r.dataset)) {
+    const ds = Object.assign({}, _isPlainObject(rec.dataset) ? rec.dataset : {});
+    if (typeof r.dataset.workspace_id === 'string') ds.workspace_id = r.dataset.workspace_id;
+    if (typeof r.dataset.source === 'string') ds.source = r.dataset.source;
+    if (typeof r.dataset.source_name === 'string') ds.source_name = r.dataset.source_name;
+    if (typeof r.dataset.sha256 === 'string' && _HEX64.test(r.dataset.sha256)) ds.sha256 = r.dataset.sha256;
+    if (Number.isFinite(r.dataset.rows)) ds.rows = r.dataset.rows;
+    if (Array.isArray(r.dataset.columns)) ds.columns = r.dataset.columns.map(String).slice(0, 5000);
+    if (Object.keys(ds).length) patch.dataset = ds;
+  }
+  if (typeof r.target_column === 'string') patch.target_column = r.target_column;
+  if (Array.isArray(r.feature_columns)) patch.feature_columns = r.feature_columns.map(String).slice(0, 5000);
+  if (_isPlainObject(r.split)) patch.split = r.split;
+  if (_isPlainObject(r.preprocessing)) patch.preprocessing = r.preprocessing;
+  if (r.preprocessing_summary !== undefined) patch.preprocessing_summary = r.preprocessing_summary;
+  if (typeof r.model_family === 'string') patch.model_family = r.model_family;
+  if (_isPlainObject(r.model_params)) patch.model_params = r.model_params;
+  if (Number.isFinite(r.seed)) patch.seed = r.seed;
+  // cv/search hold the Python run results (or null when disabled); a rerun
+  // without a component legitimately clears it.
+  if (Object.prototype.hasOwnProperty.call(r, 'cv')) patch.cv = r.cv;
+  if (Object.prototype.hasOwnProperty.call(r, 'search')) patch.search = r.search;
+  if (Array.isArray(r.children)) patch.children = r.children.slice(0, 5000);
+  if (_isPlainObject(r.metrics)) patch.metrics = r.metrics;
+  if (Number.isFinite(r.runtime_sec)) patch.runtime_sec = r.runtime_sec;
+  if (Array.isArray(r.artifacts)) patch.artifacts = r.artifacts.filter((a) => typeof a === 'string').slice(0, 100);
+  if (_isPlainObject(r.software)) {
+    const sw = {};
+    for (const [k, v] of Object.entries(r.software)) {
+      if (typeof v === 'string' && v.length <= 100) sw[k] = v;
+    }
+    if (Object.keys(sw).length) patch.software = sw;
+  }
+  return patch;
+}
+
+function _availableArtifacts(exp_id) {
+  const dir = _expDir(exp_id);
+  const out = [];
+  const add = (name, p) => {
+    try { out.push({ name, bytes: fs.statSync(p).size }); } catch (_) {}
+  };
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return out; }
+  for (const e of entries) {
+    if (!e.isFile()) continue;
+    add(e.name, path.join(dir, e.name));
+  }
+  add('children/search.json', path.join(dir, 'children', 'search.json'));
+  out.sort((a, b) => a.name.localeCompare(b.name));
+  return out;
+}
+
 function _updateRecord(exp_id, patch) {
   const rec = experiments.get(exp_id) || _readRecord(exp_id);
   Object.assign(rec, patch, { updated_at: new Date().toISOString() });
@@ -938,18 +1011,10 @@ function runExperiment(config, opts) {
       if (!cur || cur.status !== 'running') return;
       const result = _lastJsonLine(fullOut + '\n' + lineBuf);
       if (result && result.type === 'result' && result.status === 'finished' && result.record) {
-        const r = result.record;
-        _updateRecord(rec.experiment_id, {
-          status: 'finished',
-          metrics: r.metrics || null,
-          runtime_sec: r.runtime_sec,
-          target_column: r.target_column,
-          feature_columns: r.feature_columns,
-          model_family: r.model_family,
-          search: r.search || null,
-          children: r.children || [],
-          error: null,
-        });
+        const patch = _mergePythonMetadata(cur, result.record);
+        patch.status = 'finished';
+        patch.error = null;
+        _updateRecord(rec.experiment_id, patch);
       } else {
         const detail = (result && result.error) || stderrBuf.slice(-2000).trim() || `exit code ${code}`;
         _updateRecord(rec.experiment_id, { status: 'failed', error: String(detail).slice(0, 2000) });
@@ -979,12 +1044,14 @@ function runExperiment(config, opts) {
 
 function getExperiment(exp_id) {
   if (!_isValidId(exp_id, 'exp')) throw _err(`Invalid experiment_id.`, 'bad_request', 400);
+  let rec;
   if (experiments.has(exp_id)) {
-    const rec = experiments.get(exp_id);
-    if (rec._proc) { const { _proc, ...rest } = rec; return { ...rest }; }
-    return { ...rec };
+    const { _proc, ...rest } = experiments.get(exp_id);
+    rec = rest;
+  } else {
+    rec = _readRecord(exp_id);
   }
-  return _readRecord(exp_id);
+  return { ...rec, available_artifacts: _availableArtifacts(exp_id) };
 }
 
 function listExperiments() {
@@ -1164,12 +1231,17 @@ function compareExperiments(ids) {
       target_column: rec.config.target_column,
       feature_columns: rec.config.feature_columns,
       split: rec.config.split,
-      preprocessing: rec.config.preprocessing,
+      preprocessing: rec.preprocessing || rec.config.preprocessing,
+      preprocessing_summary: rec.preprocessing_summary || null,
+      dataset_sha256: (rec.dataset && rec.dataset.sha256) || null,
+      dataset_rows: (rec.dataset && rec.dataset.rows) || null,
       model_family: rec.config.model.family,
-      model_params: rec.config.model.params,
-      seed: rec.config.seed,
+      model_params: rec.model_params || rec.config.model.params,
+      seed: rec.seed != null ? rec.seed : rec.config.seed,
       cv: rec.config.cv,
       metrics: rec.metrics || null,
+      artifacts: Array.isArray(rec.artifacts) ? rec.artifacts : [],
+      software: rec.software || null,
       error: rec.error || null,
     };
   });
@@ -1258,6 +1330,7 @@ module.exports = {
   compareExperiments,
   predictWithExperiment,
   getModelCatalog,
+  _mergePythonMetadata,
   ML_MAX_DATASET_BYTES,
   ML_MAX_DATASET_ROWS,
   ML_MAX_FEATURES,

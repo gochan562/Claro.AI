@@ -14,6 +14,7 @@ import copy
 import importlib
 import json
 import os
+import platform
 import sys
 import time
 import traceback
@@ -517,6 +518,22 @@ def _top(names, vals, k=20):
              'value': float(vals[i])} for i in order]
 
 
+def _software_versions():
+    """Reliable interpreter/library versions for the audit record.
+
+    Every lookup is best-effort: an optional dependency being absent must not
+    fail an otherwise successful run. Keys are omitted when unknown.
+    """
+    out = {'python': platform.python_version()}
+    for mod, name in (('sklearn', 'scikit-learn'), ('numpy', 'numpy'),
+                     ('pandas', 'pandas'), ('joblib', 'joblib')):
+        try:
+            out[name] = __import__(mod).__version__
+        except Exception:
+            pass
+    return out
+
+
 def cmd_run(args):
     _ensure_deps()
     t0 = time.time()
@@ -641,7 +658,8 @@ def cmd_run(args):
             'experiment_id': cfg.get('experiment_id'),
             'created_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
             'dataset': {'workspace_id': ws,
-                        'source': manifest.get('source'),
+                        'source': manifest.get('source') or manifest.get('source_type'),
+                        'source_name': manifest.get('source_name'),
                         'sha256': manifest.get('sha256'),
                         'rows': len(frame), 'columns': list(map(str, frame.columns))},
             'target_column': target, 'feature_columns': list(feats),
@@ -655,7 +673,9 @@ def cmd_run(args):
             'metrics': _summarize_metrics(metrics),
             'runtime_sec': round(time.time() - t0, 2),
             'status': 'finished',
-            'artifacts': ['config.json', 'metrics.json', 'model.joblib', 'split.joblib'],
+            'software': _software_versions(),
+            'artifacts': ['config.json', 'metrics.json', 'model.joblib', 'split.joblib']
+            + (['children/search.json'] if search_cfg else []),
         }
         se.write_json(os.path.join(workdir, 'experiment.json'), record)
         _emit({'type': 'result', 'status': 'finished', 'record': record})

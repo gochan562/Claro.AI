@@ -9,10 +9,11 @@ const path = require('path');
 const { JSDOM } = require('jsdom');
 
 const ROOT = path.join(__dirname, '..');
+const { ML_FILES, readMLSources } = require('./helpers/ml-sources');
 const UI_FILES = [
   'public/dashboard.html',
   'public/dashboard-app.js',
-  'public/ml_experiment.js',
+  ...ML_FILES,
   'public/training_ui.js',
   'training_ui.js',
   'public/navigation.js',
@@ -39,7 +40,7 @@ async function test(name, fn) {
 
 function lucideNames() {
   const names = new Set();
-  for (const rel of ['public/dashboard.html', 'public/dashboard-app.js', 'public/ml_experiment.js']) {
+  for (const rel of ['public/dashboard.html', 'public/dashboard-app.js', ...ML_FILES]) {
     const src = read(rel);
     for (const m of src.matchAll(/data-lucide="([^"]+)"/g)) names.add(m[1]);
   }
@@ -98,19 +99,22 @@ function lucideNames() {
 
   test('icon sizing conventions exist for dynamic contexts', () => {
     const css = read('public/design-tokens.css');
-    for (const selector of [
-      '.hfu-card-icon .lucide',
-      '.hfu-card-title .lucide',
-      '.hfu-card-meta .lucide',
-      '#ds-list .model-card .lucide',
-      '.model-item .lucide',
-      '.ml-error .lucide',
-      '.ml-hf-meta .lucide',
-      '.cell-type .lucide',
-    ]) {
-      assert(css.includes(selector), `missing icon sizing rule: ${selector}`);
-    }
-  });
+  const mlCss = read('public/ml-experiment.css');
+  for (const selector of [
+    '.hfu-card-icon .lucide',
+    '.hfu-card-title .lucide',
+    '.hfu-card-meta .lucide',
+    '#ds-list .model-card .lucide',
+    '.model-item .lucide',
+    '.cell-type .lucide',
+  ]) {
+    assert(css.includes(selector), `missing icon sizing rule: ${selector}`);
+  }
+  for (const selector of ['.ml-error .lucide', '.ml-hf-meta .lucide']) {
+    assert(mlCss.includes(selector), `missing ML icon sizing rule: ${selector}`);
+  }
+  assert(!css.includes('.ml-error .lucide'), 'ML icon sizing leaked into design-tokens.css');
+});
 
 test('dark is default and light is an explicit override', () => {
   const css = read('public/design-tokens.css');
@@ -127,18 +131,61 @@ test('workbench typography and ledger structure are present', () => {
   assert(css.includes('counter-reset: cell'), 'notebook cell counter missing');
   assert(css.includes('.notebook-cell::before'), 'execution rail missing');
   assert(css.includes('.cell-header::before'), 'cell index missing');
-  assert(css.includes('#ml-experiments-panel'), 'experiments drawer missing');
+  assert(!css.includes('#ml-experiments-panel'), 'experiments drawer rules leaked into design-tokens.css');
   assert(css.includes('.mobile-topbar'), 'mobile topbar missing');
   assert(css.includes('.sidebar-scrim'), 'mobile sidebar scrim missing');
   assert(css.includes('.gpu-console-header > .lucide'), 'console icon styling missing');
   assert(css.includes('.hfu-loading .lucide'), 'loading icon styling missing');
   assert(css.includes('.train-customize-toggle .lucide'), 'disclosure icon styling missing');
+  const mlCss = read('public/ml-experiment.css');
+  assert(mlCss.includes('#ml-experiments-panel'), 'experiments drawer missing from ml-experiment.css');
+  assert(!css.includes('#ml-experiments-panel'), 'experiments drawer rules duplicated in design-tokens.css');
+});
+
+test('ML classic scripts load in dependency order before dashboard-app.js', () => {
+  const html = read('public/dashboard.html');
+  const order = [...html.matchAll(/<script src="([^"]+\.js)"><\/script>/g)].map((m) => m[1]);
+  const expected = ['ml.shared.js', 'ml.dataset.js', 'ml.pipeline.js', 'ml.results.js', 'ml.experiments.js', 'ml_experiment.js'];
+  const positions = expected.map((f) => order.indexOf(f));
+  assert(positions.every((p) => p !== -1), `missing ML script: ${expected.filter((f, i) => positions[i] === -1).join(', ')}`);
+  for (let i = 1; i < expected.length; i++) {
+    assert(positions[i] > positions[i - 1], `${expected[i]} must load after ${expected[i - 1]}`);
+  }
+  const app = order.indexOf('dashboard-app.js');
+  assert(app > positions[positions.length - 1], 'dashboard-app.js must load after the ML entry point');
+});
+
+test('ML component stylesheet is extracted, ordered after tokens, and non-duplicated', () => {
+  const html = read('public/dashboard.html');
+  const tokens = read('public/design-tokens.css');
+  const ml = read('public/ml-experiment.css');
+  const tokenLink = html.indexOf('<link rel="stylesheet" href="design-tokens.css" />');
+  const mlLink = html.indexOf('<link rel="stylesheet" href="ml-experiment.css" />');
+  assert.notStrictEqual(mlLink, -1, 'ml-experiment.css link missing');
+  assert(mlLink > tokenLink, 'ml-experiment.css must load after design-tokens.css');
+  // Every top-level ML rule lives in exactly one stylesheet.
+  const selectors = (css) => new Set(
+    css.split('\n')
+      .map((l) => l.trim())
+      .filter((l) => /^[.#][\w-]/.test(l) && l.endsWith('{'))
+      .map((l) => l.slice(0, l.indexOf('{')).trim())
+  );
+  const mlSelectors = selectors(ml);
+  assert(mlSelectors.size > 100, 'expected a substantial extracted ML stylesheet');
+  for (const sel of mlSelectors) {
+    assert(!selectors(tokens).has(sel), `duplicate ML selector in both sheets: ${sel}`);
+  }
+  // Theme support is preserved: ML rules consume tokens, not hardcoded colours.
+  for (const token of ['var(--teal)', 'var(--ink)', 'var(--rule)']) {
+    assert(ml.includes(token), `missing theme token usage: ${token}`);
+  }
+  assert(tokens.includes('[data-theme="light"]'), 'light theme override missing');
 });
 
 await test('accessibility semantics and skip link are present', () => {
   const html = read('public/dashboard.html');
   const app = read('public/dashboard-app.js');
-  const ml = read('public/ml_experiment.js');
+  const ml = readMLSources();
   const icons = read('public/icons.js');
   const nav = read('public/navigation.js');
   const css = read('public/design-tokens.css');

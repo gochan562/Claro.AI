@@ -8,8 +8,9 @@ const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
 
+const { readMLSources } = require('./helpers/ml-sources');
 const APP_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'dashboard-app.js'), 'utf8');
-const ML_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ml_experiment.js'), 'utf8');
+const ML_SRC = readMLSources();
 
 const SEARCH_RESULT = {
   datasets: [{

@@ -1,0 +1,1368 @@
+{
+  "row_count": 120,
+  "column_count": 4,
+  "columns": [
+    "size",
+    "color",
+    "price",
+    "label"
+  ],
+  "column_metadata": [
+    {
+      "name": "size",
+      "dtype": "object",
+      "kind": "categorical",
+      "missing": 0,
+      "unique": 4,
+      "top_values": [
+        {
+          "value": "S",
+          "count": 30
+        },
+        {
+          "value": "M",
+          "count": 30
+        },
+        {
+          "value": "L",
+          "count": 30
+        },
+        {
+          "value": "XL",
+          "count": 30
+        }
+      ]
+    },
+    {
+      "name": "color",
+      "dtype": "object",
+      "kind": "categorical",
+      "missing": 0,
+      "unique": 3,
+      "top_values": [
+        {
+          "value": "red",
+          "count": 40
+        },
+        {
+          "value": "blue",
+          "count": 40
+        },
+        {
+          "value": "green",
+          "count": 40
+        }
+      ]
+    },
+    {
+      "name": "price",
+      "dtype": "int64",
+      "kind": "numeric",
+      "missing": 0,
+      "unique": 8,
+      "min": 10.0,
+      "max": 45.0,
+      "mean": 27.5,
+      "std": 11.504474832710557
+    },
+    {
+      "name": "label",
+      "dtype": "int64",
+      "kind": "numeric",
+      "missing": 0,
+      "unique": 2,
+      "min": 0.0,
+      "max": 1.0,
+      "mean": 0.21666666666666667,
+      "std": 0.41370092988021373
+    }
+  ],
+  "duplicate_rows": 81,
+  "numeric_columns": [
+    "price",
+    "label"
+  ],
+  "categorical_columns": [
+    "size",
+    "color"
+  ],
+  "numeric_summary": {
+    "price": {
+      "count": 120,
+      "mean": 27.5,
+      "std": 11.504474832710557,
+      "min": 10.0,
+      "q1": 18.75,
+      "median": 27.5,
+      "q3": 36.25,
+      "max": 45.0,
+      "histogram": {
+        "bins": [
+          10.0,
+          11.75,
+          13.5,
+          15.25,
+          17.0,
+          18.75,
+          20.5,
+          22.25,
+          24.0,
+          25.75,
+          27.5,
+          29.25,
+          31.0,
+          32.75,
+          34.5,
+          36.25,
+          38.0,
+          39.75,
+          41.5,
+          43.25,
+          45.0
+        ],
+        "counts": [
+          15,
+          0,
+          15,
+          0,
+          0,
+          15,
+          0,
+          0,
+          15,
+          0,
+          0,
+          15,
+          0,
+          0,
+          15,
+          0,
+          0,
+          15,
+          0,
+          15
+        ]
+      }
+    },
+    "label": {
+      "count": 120,
+      "mean": 0.21666666666666667,
+      "std": 0.41370092988021373,
+      "min": 0.0,
+      "q1": 0.0,
+      "median": 0.0,
+      "q3": 0.0,
+      "max": 1.0,
+      "histogram": {
+        "bins": [
+          0.0,
+          0.05,
+          0.1,
+          0.15000000000000002,
+          0.2,
+          0.25,
+          0.30000000000000004,
+          0.35000000000000003,
+          0.4,
+          0.45,
+          0.5,
+          0.55,
+          0.6000000000000001,
+          0.65,
+          0.7000000000000001,
+          0.75,
+          0.8,
+          0.8500000000000001,
+          0.9,
+          0.9500000000000001,
+          1.0
+        ],
+        "counts": [
+          94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          26
+        ]
+      }
+    }
+  },
+  "categorical_summary": {
+    "size": {
+      "unique": 4,
+      "missing": 0,
+      "values": [
+        {
+          "value": "S",
+          "count": 30
+        },
+        {
+          "value": "M",
+          "count": 30
+        },
+        {
+          "value": "L",
+          "count": 30
+        },
+        {
+          "value": "XL",
+          "count": 30
+        }
+      ]
+    },
+    "color": {
+      "unique": 3,
+      "missing": 0,
+      "values": [
+        {
+          "value": "red",
+          "count": 40
+        },
+        {
+          "value": "blue",
+          "count": 40
+        },
+        {
+          "value": "green",
+          "count": 40
+        }
+      ]
+    }
+  },
+  "target_distribution": null,
+  "correlation": {
+    "columns": [
+      "price",
+      "label"
+    ],
+    "matrix": [
+      [
+        1.0,
+        0.371
+      ],
+      [
+        0.371,
+        1.0
+      ]
+    ]
+  },
+  "boxplot": {
+    "price": {
+      "min": 10.0,
+      "q1": 18.75,
+      "median": 27.5,
+      "q3": 36.25,
+      "max": 45.0
+    },
+    "label": {
+      "min": 0.0,
+      "q1": 0.0,
+      "median": 0.0,
+      "q3": 0.0,
+      "max": 1.0
+    }
+  },
+  "scatter": {
+    "x": "price",
+    "y": "label",
+    "points": [
+      [
+        10.0,
+        1.0
+      ],
+      [
+        15.0,
+        1.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        1.0
+      ],
+      [
+        20.0,
+        1.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        1.0
+      ],
+      [
+        25.0,
+        1.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        1.0
+      ],
+      [
+        30.0,
+        1.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        1.0
+      ],
+      [
+        35.0,
+        1.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        1.0
+      ],
+      [
+        40.0,
+        1.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        1.0
+      ],
+      [
+        45.0,
+        0.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        1.0
+      ],
+      [
+        10.0,
+        0.0
+      ],
+      [
+        15.0,
+        0.0
+      ],
+      [
+        20.0,
+        0.0
+      ],
+      [
+        25.0,
+        0.0
+      ],
+      [
+        30.0,
+        0.0
+      ],
+      [
+        35.0,
+        0.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        45.0,
+        0.0
+      ]
+    ]
+  },
+  "preview": [
+    {
+      "size": "S",
+      "color": "red",
+      "price": "10",
+      "label": "1"
+    },
+    {
+      "size": "M",
+      "color": "blue",
+      "price": "15",
+      "label": "1"
+    },
+    {
+      "size": "L",
+      "color": "green",
+      "price": "20",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "red",
+      "price": "25",
+      "label": "0"
+    },
+    {
+      "size": "S",
+      "color": "blue",
+      "price": "30",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "green",
+      "price": "35",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "red",
+      "price": "40",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "blue",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "green",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "red",
+      "price": "15",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "blue",
+      "price": "20",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "green",
+      "price": "25",
+      "label": "0"
+    },
+    {
+      "size": "S",
+      "color": "red",
+      "price": "30",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "blue",
+      "price": "35",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "green",
+      "price": "40",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "red",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "blue",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "green",
+      "price": "15",
+      "label": "1"
+    },
+    {
+      "size": "L",
+      "color": "red",
+      "price": "20",
+      "label": "1"
+    },
+    {
+      "size": "XL",
+      "color": "blue",
+      "price": "25",
+      "label": "0"
+    },
+    {
+      "size": "S",
+      "color": "green",
+      "price": "30",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "red",
+      "price": "35",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "blue",
+      "price": "40",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "green",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "red",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "blue",
+      "price": "15",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "green",
+      "price": "20",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "red",
+      "price": "25",
+      "label": "0"
+    },
+    {
+      "size": "S",
+      "color": "blue",
+      "price": "30",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "green",
+      "price": "35",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "red",
+      "price": "40",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "blue",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "green",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "red",
+      "price": "15",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "blue",
+      "price": "20",
+      "label": "1"
+    },
+    {
+      "size": "XL",
+      "color": "green",
+      "price": "25",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "red",
+      "price": "30",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "blue",
+      "price": "35",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "green",
+      "price": "40",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "red",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "blue",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "green",
+      "price": "15",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "red",
+      "price": "20",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "blue",
+      "price": "25",
+      "label": "0"
+    },
+    {
+      "size": "S",
+      "color": "green",
+      "price": "30",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "red",
+      "price": "35",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "blue",
+      "price": "40",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "green",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "red",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "blue",
+      "price": "15",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "green",
+      "price": "20",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "red",
+      "price": "25",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "blue",
+      "price": "30",
+      "label": "1"
+    },
+    {
+      "size": "M",
+      "color": "green",
+      "price": "35",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "red",
+      "price": "40",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "blue",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "green",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "red",
+      "price": "15",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "blue",
+      "price": "20",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "green",
+      "price": "25",
+      "label": "0"
+    },
+    {
+      "size": "S",
+      "color": "red",
+      "price": "30",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "blue",
+      "price": "35",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "green",
+      "price": "40",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "red",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "blue",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "green",
+      "price": "15",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "red",
+      "price": "20",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "blue",
+      "price": "25",
+      "label": "0"
+    },
+    {
+      "size": "S",
+      "color": "green",
+      "price": "30",
+      "label": "1"
+    },
+    {
+      "size": "M",
+      "color": "red",
+      "price": "35",
+      "label": "1"
+    },
+    {
+      "size": "L",
+      "color": "blue",
+      "price": "40",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "green",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "red",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "blue",
+      "price": "15",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "green",
+      "price": "20",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "red",
+      "price": "25",
+      "label": "0"
+    },
+    {
+      "size": "S",
+      "color": "blue",
+      "price": "30",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "green",
+      "price": "35",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "red",
+      "price": "40",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "blue",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "green",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "red",
+      "price": "15",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "blue",
+      "price": "20",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "green",
+      "price": "25",
+      "label": "0"
+    },
+    {
+      "size": "S",
+      "color": "red",
+      "price": "30",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "blue",
+      "price": "35",
+      "label": "1"
+    },
+    {
+      "size": "L",
+      "color": "green",
+      "price": "40",
+      "label": "1"
+    },
+    {
+      "size": "XL",
+      "color": "red",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "blue",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "green",
+      "price": "15",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "red",
+      "price": "20",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "blue",
+      "price": "25",
+      "label": "0"
+    },
+    {
+      "size": "S",
+      "color": "green",
+      "price": "30",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "red",
+      "price": "35",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "blue",
+      "price": "40",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "green",
+      "price": "45",
+      "label": "1"
+    },
+    {
+      "size": "S",
+      "color": "red",
+      "price": "10",
+      "label": "0"
+    },
+    {
+      "size": "M",
+      "color": "blue",
+      "price": "15",
+      "label": "0"
+    },
+    {
+      "size": "L",
+      "color": "green",
+      "price": "20",
+      "label": "0"
+    },
+    {
+      "size": "XL",
+      "color": "red",
+      "price": "25",
+      "label": "0"
+    }
+  ]
+}

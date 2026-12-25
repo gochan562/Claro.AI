@@ -381,7 +381,8 @@ let notebookRegistry = {
 
       // Classical-ML cells (dataset/split/preprocess/predictor/evaluate/
       // predict) carry serializable state in cell.ml; rendering and
-      // execution live in ml_experiment.js so the HF paths stay untouched.
+      // execution live in the ML classic scripts (ml_experiment.js entry plus
+      // ml.shared/dataset/pipeline/results/experiments) so HF paths stay untouched.
       if (typeof ML_CELL_TYPES !== 'undefined' && ML_CELL_TYPES.includes(type)) {
         cell.ml = (typeof defaultMlCell === 'function') ? defaultMlCell(type) : { kind: type, version: 1, status: 'idle', error: '' };
       }
@@ -2934,8 +2935,8 @@ print(f"Loaded trained model from {MODEL_DIR}")
     }
 
     function createCellElement(cell) {
-      // Classical-ML cells render through ml_experiment.js (same notebook
-      // chrome: header, Run/Delete, status). All other types unchanged below.
+      // Classical-ML cells render through the ML classic scripts (entry
+      // ml_experiment.js; same notebook chrome: header, Run/Delete, status). All other types unchanged below.
       if (cell.ml && typeof buildMlCellElement === 'function') {
         return buildMlCellElement(cell);
       }
@@ -3039,8 +3040,8 @@ print(f"Loaded trained model from {MODEL_DIR}")
       
       const cell = notebook.cells.find(c => c.id === cellId);
       if (!cell) return;
-      // Classical-ML cells dispatch to ml_experiment.js; HF/GPU paths below
-      // are unchanged.
+      // Classical-ML cells dispatch to the ML entry point (ml_experiment.js);
+      // HF/GPU paths below are unchanged.
       if (cell.ml && typeof mlRunCell === 'function') {
         return mlRunCell(cellId);
       }

@@ -1,0 +1,85 @@
+{
+  "workspace_id": "mlw_692feb6873ce",
+  "source_type": "upload",
+  "source_name": "report.csv",
+  "source_id_or_filename": "report.csv",
+  "format": "csv",
+  "bytes": 1492,
+  "truncated": false,
+  "target_column": null,
+  "feature_columns": null,
+  "row_count": 120,
+  "column_metadata": [
+    {
+      "name": "size",
+      "dtype": "object",
+      "kind": "categorical",
+      "missing": 0,
+      "unique": 4,
+      "top_values": [
+        {
+          "value": "S",
+          "count": 30
+        },
+        {
+          "value": "M",
+          "count": 30
+        },
+        {
+          "value": "L",
+          "count": 30
+        },
+        {
+          "value": "XL",
+          "count": 30
+        }
+      ]
+    },
+    {
+      "name": "color",
+      "dtype": "object",
+      "kind": "categorical",
+      "missing": 0,
+      "unique": 3,
+      "top_values": [
+        {
+          "value": "red",
+          "count": 40
+        },
+        {
+          "value": "blue",
+          "count": 40
+        },
+        {
+          "value": "green",
+          "count": 40
+        }
+      ]
+    },
+    {
+      "name": "price",
+      "dtype": "int64",
+      "kind": "numeric",
+      "missing": 0,
+      "unique": 8,
+      "min": 10.0,
+      "max": 45.0,
+      "mean": 27.5,
+      "std": 11.504474832710557
+    },
+    {
+      "name": "label",
+      "dtype": "int64",
+      "kind": "numeric",
+      "missing": 0,
+      "unique": 2,
+      "min": 0.0,
+      "max": 1.0,
+      "mean": 0.21666666666666667,
+      "std": 0.41370092988021373
+    }
+  ],
+  "transformation_reference": null,
+  "dataset_version_or_hash": "a2c824211ada221b9bc4d8cb1bf0c40e714dc9bddd264f376a35a339158249de",
+  "sha256": "a2c824211ada221b9bc4d8cb1bf0c40e714dc9bddd264f376a35a339158249de"
+}
